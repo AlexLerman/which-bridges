@@ -9,7 +9,8 @@ import pytest
 
 from conftest import make_model
 from which_bridges.decision_mode import DecisionConfig, DecisionMode, backbone_of
-from which_bridges.judge_train import evaluate, lr_at, sample_blocks, soft_loss, split
+from which_bridges import recurrence
+from which_bridges.judge_train import evaluate, loss_and_grad, lr_at, sample_blocks, soft_loss, split
 
 LEAD, SEP, Q = [20, 21], [3], [40, 41, 42]
 EVENTS = [[50, 51, 52], [60, 61], [70, 71, 72, 73]]
@@ -137,3 +138,40 @@ def test_schedule_and_measures():
     r = {"id": "a", "events": [3, 7], "tokens": [[0] * 100, [0] * 200], "p": [0.2, 0.9], "chain": [0, 1], "ev_gold": [[3], None], "passage": {3: 0, 7: 1}}
     m = evaluate([r], {"a": np.array([0.2, 0.7])})
     assert m["brier"] == pytest.approx(0.02) and m["every@150"] == 0.0 and m["every@300"] == 1.0
+
+
+def test_the_recurrent_layers_train_without_the_metal_kernel(monkeypatch):
+    """The kernel has no gradient, also not when a checkpointed layer runs again; reading with the judge keeps using it."""
+    from mlx_lm.models import qwen3_5
+
+    used, update = [], qwen3_5.gated_delta_update
+    monkeypatch.setattr(qwen3_5, "gated_delta_update", lambda *a, use_kernel=True, **kw: used.append(use_kernel) or update(*a, use_kernel=use_kernel, **kw))
+    dm = attach(make_model())
+    loss, g = loss_and_grad(dm)(LEAD, EVENTS, SEP, Q, mx.array([1.0, 0.0]), [0, 2], mx.array([1.0, 1.0]))
+    mx.eval(loss, g)
+    assert used and not any(used) and any(float(mx.abs(v).max()) > 0 for _, v in tree_flatten(g))
+    used.clear()
+    mx.eval(dm(LEAD, EVENTS, SEP, Q))
+    assert used and all(used)
+
+
+@pytest.mark.parametrize("T", [16, 64, 150])
+def test_the_chunked_recurrence_equals_the_loop_and_its_gradient(T):
+    mx.random.seed(T)
+    q, k = (0.3 * mx.random.normal((2, T, 2, 32)) for _ in range(2))
+    v, g, beta = mx.random.normal((2, T, 4, 8)), mx.random.uniform(0.6, 1.0, (2, T, 4)), mx.random.uniform(0.0, 1.0, (2, T, 4))
+    state = 0.1 * mx.random.normal((2, 4, 8, 32))
+    for a, b in zip(recurrence.chunked(q, k, v, g, beta, state), recurrence.LOOP(q, k, v, g, beta, state)):
+        np.testing.assert_allclose(np.array(a), np.array(b), atol=2e-4)
+    of = lambda f: mx.grad(lambda *x: sum((y * y).sum() for y in f(*x)), argnums=(0, 1, 2, 3, 4, 5))(q, k, v, g, beta, state)  # noqa: E731
+    for a, b in zip(of(recurrence.chunked), of(recurrence.LOOP)):
+        np.testing.assert_allclose(np.array(a), np.array(b), atol=2e-3 * float(mx.abs(b).max()))
+
+
+def test_training_leaves_the_loop_as_it_was():
+    from mlx_lm.models import gated_delta
+
+    dm = attach(make_model())
+    with recurrence.differentiable(dm.layers()):
+        assert gated_delta.gated_delta_ops is recurrence.chunked
+    assert gated_delta.gated_delta_ops is recurrence.LOOP and not any(x.linear_attn.training for x in dm.layers() if x.is_linear)

@@ -80,3 +80,16 @@ def test_block_lines():
     ids = [f"m{i}" for i in range(13)]
     labels, problems = aj.parse("**B001**: C P W C C W P C C W\nB002: C C\nB009: C", ids)
     assert len(labels) == 10 and labels["m2"] == "WRONG" and len(problems) == 2
+
+
+def test_the_first_thinking_token_is_greedy(models, monkeypatch):
+    """The paper's runs sample from the second thinking token on: sampling the first too would shift every later draw."""
+    import mlx_lm
+    from which_bridges.reader import Reader
+
+    model, tok = mlx_lm.load(str(models["base"]))
+    r, seen = Reader(model, tok, max_tokens=2, think=5), []
+    picker = r._picker
+    monkeypatch.setattr(r, "_picker", lambda history: (lambda pick: lambda row: seen.append(list(history)) or pick(row))(picker(history)))
+    out = r.answer("[Mill] text", "Who?", True)
+    assert len(seen) == out["thinking_tokens"] and all(seen)  # every sampled token already has one before it

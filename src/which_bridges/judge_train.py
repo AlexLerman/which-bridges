@@ -106,6 +106,22 @@ def evaluate(rows: list[dict], preds: dict[str, np.ndarray]) -> dict:
     return out
 
 
+def loss_and_grad(dm):
+    """(lead, events, sep, question, targets, subset, weights) -> (loss, gradients)."""
+    import mlx.nn as nn
+
+    from .recurrence import differentiable
+
+    grad = nn.value_and_grad(dm, lambda dm, lead, events, sep, q, p, subset, w: soft_loss(
+        dm(lead, events, sep, q, subset=subset, checkpoint_prefix=True), p, w))
+
+    def run(*args):
+        with differentiable(dm.layers()):  # around the whole call: checkpointed layers run again for the gradient
+            return grad(dm, *args)
+
+    return run
+
+
 def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--reads", type=Path, nargs=2, metavar=("READS", "POOL"), required=True)
     ap.add_argument("--more-reads", type=Path, action="append", default=[], help="reads that hold their own tokens")
@@ -133,7 +149,6 @@ def main(a: argparse.Namespace) -> None:
 
 def train(dm, tok, tr: list[dict], va: list[dict], va2: list[dict], held: list[dict], a: argparse.Namespace) -> None:
     import mlx.core as mx
-    import mlx.nn as nn
     import mlx.optimizers as optim
     from mlx.utils import tree_map
 
@@ -148,10 +163,7 @@ def train(dm, tok, tr: list[dict], va: list[dict], va2: list[dict], held: list[d
     stamp(f"{len(tr)} training reads, {len(va)} + {len(va2)} validation, {len(held)} held out; {steps} steps; "
           f"{sum(int(np.prod(v.shape)) for v in dm.trainable().values()) / 1e6:.2f}M weights")
 
-    def loss_fn(dm, lead, events, sep, q, p, subset, w):
-        return soft_loss(dm(lead, events, sep, q, subset=subset, checkpoint_prefix=True), p, w)
-
-    grad = nn.value_and_grad(dm, loss_fn)
+    grad = loss_and_grad(dm)
     rng, log = random.Random(1), (a.out / "log.jsonl").open("a")
     best, best_step, step, opt_step, acc, n_acc, losses, t0 = 1e9, -1, 0, 0, None, 0, [], time.perf_counter()
 
@@ -169,7 +181,7 @@ def train(dm, tok, tr: list[dict], va: list[dict], va2: list[dict], held: list[d
             lead, sep, q = encode(r["question"])
             p = np.array(r["p"], np.float64)
             sub, w = sample_blocks(p, a.blocks, rng)
-            loss, g = grad(dm, lead, r["tokens"], sep, q, mx.array(p[sub]), sub, mx.array(w))
+            loss, g = grad(lead, r["tokens"], sep, q, mx.array(p[sub]), sub, mx.array(w))
             acc = g if acc is None else tree_map(lambda x, y: x + y, acc, g)
             n_acc += 1
             mx.eval(acc, loss)

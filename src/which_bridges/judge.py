@@ -8,6 +8,7 @@ import numpy as np
 
 from .decision_mode import DecisionConfig, DecisionMode, backbone_of
 from .pool import Pool
+from . import recurrence
 
 LEAD, SEP = "Document excerpts:\n", "\n"
 
@@ -15,6 +16,7 @@ LEAD, SEP = "Document excerpts:\n", "\n"
 def load_judge(model_dir: Path, adapter: Path | None = None, config: DecisionConfig | None = None, loaded=None):
     """(tokenizer, DecisionMode). The model's layers above the judge's depth are dropped. Without an adapter file, a fresh
     adapter to train (seed 0). loaded: (model, tokenizer) already in memory (tests)."""
+    recurrence.install()
     if loaded is None:
         import mlx_lm
 

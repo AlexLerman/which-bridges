@@ -109,8 +109,8 @@ class Reader:
         if self.think:
             mx.random.seed(zlib.crc32(text.encode("utf-8")) % (2**31))
             thinking: list[int] = []
+            tok = step(ids[len(shared):])  # the block's first token is greedy, the rest are sampled (as in the paper's runs)
             choose = self._picker(thinking)
-            tok = step(ids[len(shared):])
             choose_answer = lambda row: row.argmax().item()  # noqa: E731
             (end,) = self.tok.encode("</think>", add_special_tokens=False)
             while len(thinking) < self.think and tok not in self.eos and tok != end:
@@ -151,6 +151,9 @@ def main(a: argparse.Namespace) -> None:
         raise SystemExit("give --selection or --excerpts")
     import mlx_lm
 
+    from . import recurrence
+
+    recurrence.install()
     given = json.loads((a.selection or a.excerpts).read_text(encoding="utf-8"))
     want = set(json.loads(a.only_ids.read_text())) if a.only_ids else set(given)
     qs = [q for q in read_rows(a.pool_dir / "gold.jsonl") if q["id"] in want]
