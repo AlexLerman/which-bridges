@@ -149,6 +149,10 @@ def fit_head(names: list[str], recs: list[dict], layout: str, C: float, path: Pa
     return BridgeHead(path)
 
 
+ALONE = {"question match alone (embedder)": ("tq_cos",), "word activation alone": ("max_act",), "seed match alone (embedder)": ("ts_max",),
+         "BM25 over all candidates": ("unit_bm25", "q_bm25")}
+
+
 def report(head: BridgeHead, names: list[str], recs: list[dict]) -> tuple[str, list[dict]]:
     """The fit's read-out: open hops with an answer event in the first N, out of fold, against the loop's own events."""
     NS = {1: (20, 50, 100, 200, 500), 2: (20, 50, 100)}
@@ -171,7 +175,13 @@ def report(head: BridgeHead, names: list[str], recs: list[dict]) -> tuple[str, l
                   "| ranking | " + " | ".join(f"@{n}" for n in NS[rd]) + " |", "| --- |" + " --- |" * len(NS[rd]),
                   f"| the loop's new events ({int(np.median([len(r['new']) for r in rs]))}) | "
                   + str(sum(reach(r, r["new"], len(r["new"])) for r in rs)) + " |" + " |" * (len(NS[rd]) - 1),
-                  "| head | " + " | ".join(str(sum(reach(r, x, n) for r, x in zip(rs, ranked))) for n in NS[rd]) + " |", ""]
+                  "| head | " + " | ".join(str(sum(reach(r, x, n) for r, x in zip(rs, ranked))) for n in NS[rd]) + " |"]
+        for what, cols in ALONE.items():
+            if set(cols) <= set(names):
+                c = [names.index(f) for f in cols]
+                alone = [r["ev"][np.lexsort((r["ev"], -r["X"][:, c].sum(axis=1)))].tolist() for r in rs]
+                lines.append(f"| {what} | " + " | ".join(str(sum(reach(r, x, n) for r, x in zip(rs, alone))) for n in NS[rd]) + " |")
+        lines.append("")
         N = 100 if rd == 1 else 20
         d = [float(reach(r, x, N) - reach(r, r["new"], len(r["new"]))) for r, x in zip(rs, ranked)]
         lo, hi = paired_ci(d)
