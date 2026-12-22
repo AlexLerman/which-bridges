@@ -24,7 +24,7 @@ Python 3.11 or newer, on a Mac with Apple silicon (or Linux with MLX's CUDA buil
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e ".[test]"
+pip install -e ".[test]" -c constraints.txt   # without -c: the newest versions
 python -m pytest -q          # CPU, tiny random models, about a minute, no download
 bash scripts/saved_tables.sh # the paper's tables from the saved per-question results: no model, no GPU
 ```

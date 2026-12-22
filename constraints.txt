@@ -1,0 +1,8 @@
+# the versions the paper's saved results were checked with (Python 3.12.7): pip install -e ".[test]" -c constraints.txt
+mlx==0.32.3
+mlx-lm==0.32.0
+numpy==2.5.3
+scikit-learn==1.9.1
+transformers==5.19.0
+huggingface_hub==1.33.0
+pytest==9.1.1
