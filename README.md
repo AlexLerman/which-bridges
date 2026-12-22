@@ -22,7 +22,7 @@ multi-hop questions, against 30.9% for SAG2's loop and 24.5% for hybrid RAG with
 
 ## Setup
 
-Python 3.11 or newer, on a Mac with Apple silicon (or Linux with MLX's CUDA build).
+Python 3.11 or newer, on a Mac with Apple silicon (or Linux with MLX's CUDA build; this repository has only been run on a Mac).
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
@@ -77,6 +77,12 @@ where it stopped. Run one GPU job at a time.
 
 Times are for an Apple M5 Pro with 24 GB, except the judge's training (RTX 4070 SUPER, 12 GB). A loop over events takes about 7.8 s a question and
 4.3 GB at its peak; over whole passages 34.7 s and 12.4 GB.
+On the M5 Pro, a short run of `judge-train` took about 2.5 s a step and 9.4 GB at its peak.
+
+Loops, heads and the reader give the saved results again on an M5 Pro, question by question, also with sampled thinking. The RAG baseline does
+not: its saved MuSiQue excerpts and answers, and 400 of its 1,536 LoCoMo rankings, were made on another machine, and small numerical
+differences reorder close chunks. Rerun on the M5 Pro, 6 of 12 MuSiQue questions got the same excerpts, and none of 12 the same answer word for
+word from the same excerpts.
 
 ### Expected numbers
 
