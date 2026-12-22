@@ -157,6 +157,29 @@ def main_compare(a: argparse.Namespace) -> None:
         a.out.with_suffix(".json").write_text(json.dumps(d, indent=1))
 
 
+def add_order_arguments(ap: argparse.ArgumentParser) -> None:
+    for n, text in (("head", "the head, file order"), ("base", "SAG2's loop, file order"), ("shuffled-head", "the head, passages shuffled"),
+                    ("shuffled-base", "SAG2's loop, passages shuffled")):
+        ap.add_argument(f"--{n}", type=Path, required=True, help=text + ": loop.jsonl, or a results/*.json.gz")
+    ap.add_argument("--pool", type=Path, help="the pool.npz of the loop.jsonl files")
+
+
+def main_order(a: argparse.Namespace) -> None:
+    """Does the head's gain change when the passages are shuffled? Paired by question, after two rounds."""
+    runs = {n: load_measures(getattr(a, n), a.pool)[0] for n in ("head", "base", "shuffled_head", "shuffled_base")}
+    ids = sorted(runs["head"])
+    if any(sorted(r) != ids for r in runs.values()):
+        raise SystemExit("the four runs must hold the same questions")
+    f = lambda d: "{:+.1f} [{:+.1f}, {:+.1f}]".format(*(100 * v for v in (d.mean(), *paired_ci(d))))  # noqa: E731
+    print(f"{len(ids)} questions, %, gains with 95% paired bootstrap intervals\n\n| measure | loop, file order | + head | gain | loop, shuffled | "
+          "+ head | gain | change in the gain |\n|" + " --- |" * 8)
+    for k in ("every@600", "all@16", "R@5"):
+        x = {n: np.array([r[q]["J2"][k] for q in ids]) for n, r in runs.items()}
+        g0, g1 = x["head"] - x["base"], x["shuffled_head"] - x["shuffled_base"]
+        v = {n: f"{100 * y.mean():.1f}" for n, y in x.items()}
+        print(f"| {k} | {v['base']} | {v['head']} | {f(g0)} | {v['shuffled_base']} | {v['shuffled_head']} | {f(g1)} | {f(g1 - g0)} |")
+
+
 def add_recall_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("runs", nargs="+", help="NAME=loop.jsonl:pool.npz, or NAME=results/x.json.gz")
     ap.add_argument("--save", type=Path, help="write each run's per-question measures to DIR/NAME.json.gz")

@@ -92,6 +92,8 @@ def test_every_command(built, models, capsys):
     main(["recall", f"full={d}/full.jsonl:{pool}", "--save", str(d / "saved")])
     main(["compare", "--new", str(d / "saved/full.json.gz"), "--base", str(d / "sag2.jsonl"), "--base-pool", pool, "--out", str(d / "cmp.md")])
     main(["budget", f"full={d}/saved/full.json.gz"])
+    main(["check-order", "--head", str(d / "full.jsonl"), "--base", str(d / "sag2.jsonl"), "--shuffled-head", str(d / "full.jsonl"), "--shuffled-base",
+          str(d / "sag2.jsonl"), "--pool", pool])
     main(["check-pool-order", str(test), "--found", f"{test}:{d}/full.jsonl:{d}/sag2.jsonl"])
     # what is read, and the answers
     main(["select", "--loop", str(d / "full.jsonl"), "--pool", pool, "--rule", "k5", "--out", str(d / "k5.json")])

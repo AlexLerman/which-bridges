@@ -2,11 +2,14 @@
 # Runs the paper's experiments from the public data. One GPU job at a time; every step resumes where it stopped.
 #   bash scripts/reproduce.sh STEP [STEP ...]
 # Steps (times on an Apple M5 Pro, 24 GB):
-#   pools       the four pools and their gold labels; compares them with the paper's (CPU, ~10 s)
+#   pools       the five pools and their gold labels; compares them with the paper's (CPU, ~15 s)
 #   heads       training candidates of the 145 training questions, then the five heads (four loops of 145 questions)
 #   main        main results, the paired gain, the budget figure: SAG2's loop and the full system on three sets (6 x 2-2.5 h)
 #   fixes       the head without the fixes and the fixes without the head, MuSiQue and 2Wiki (4 x 2-2.5 h)
 #   embedder    no embedder, hybrid round 0, on the weighted 300 (5 x 40-60 min)
+#   order       the weighted 300 with the passages in a random order (3 x 35-45 min); needs `embedder`
+#   locomo      LoCoMo, 1,536 questions: SAG2's loop, the head without the embedder, the full system (3 x 1.5-2 h), the RAG
+#               baseline's ranking (~20 min), the table
 #   passages    whole passages as units: the weighted 300 (2 x 3-4 h) and all 1,000 (~10 h); needs `embedder` and `fixes`
 #   answers     the reader on every cut and on RAG (~25 min per 1,000 questions, RAG's retrieval extra); needs `passages`, `fixes`
 #   thinking    the thinking reader on the weighted 300 (2 x ~1.3 h); needs `answers`
@@ -14,8 +17,8 @@
 #   judge       trains the judge (~3.4 h on an RTX 4070 SUPER with MLX's CUDA build). The reads of the other sources are not in
 #               this repository, so this trains on the MuSiQue half: a different judge from the paper's.
 # Settings (environment): MODELS (models/), DATA (pools/), RUNS (runs/), JUDGE (the adapter), HEADS (heads/ or heads/order_free),
-#   MUSIQUE_TRAIN (musique_ans_v1.0_train.jsonl), BENCHMARKS (a folder with HippoRAG 2's files; default: download), SHUFFLE (a seed: put the passages in
-#   a random order), LOOP_ARGS (more options for every loop; for a quick try, RUNS=runs/try LOOP_ARGS="--max-questions 3").
+#   MUSIQUE_TRAIN (musique_ans_v1.0_train.jsonl), BENCHMARKS (a folder with HippoRAG 2's files and
+#   locomo10.json; default: download), SHUFFLE (a seed: put the passages in a random order), LOOP_ARGS (more options for every loop; for a quick try, RUNS=runs/try LOOP_ARGS="--max-questions 3").
 set -eu
 cd "$(dirname "$0")/.."
 export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" PYTHONUNBUFFERED=1 TRANSFORMERS_VERBOSITY=error
@@ -35,7 +38,7 @@ loop() {  # OUT SET UNITS(events|passages) [options]: one loop
   $WB run --pool $DATA/$set/$pool.npz --questions $DATA/$set/$gold.jsonl --model $LM --judge $JUDGE --embedder $EMB \
     --embeddings $emb --out $RUNS/$out.jsonl "$@" ${LOOP_ARGS:-}
 }
-pools() { $WB pools musique 2wiki hotpotqa musique_train --model $LM --out $DATA ${BENCHMARKS:+--benchmarks $BENCHMARKS} \
+pools() { $WB pools musique 2wiki hotpotqa locomo musique_train --model $LM --out $DATA ${BENCHMARKS:+--benchmarks $BENCHMARKS} \
   --musique-train ${MUSIQUE_TRAIN:?set it to musique_ans_v1.0_train.jsonl}; }
 train_loop() { local name=$1 units=$2; shift 2; loop train_$name musique_train $units --only-ids data/musique_train_ids.json --dump-candidates $RUNS/cands_$name "$@"; }
 fit() { local dump=$1 pool=$2 head=$3; shift 3
@@ -67,6 +70,22 @@ embedder() {
   loop w300_hybrid_head musique events --only-ids $IDS --round0 hybrid --dedup --head $HEADS/events_hybrid.npz $ORDER
   for r in w300_sag2 w300_head w300_head_no_embedder w300_hybrid_sag2 w300_hybrid_head; do save $r musique pool; done
 }
+order() {
+  loop w300_shuffled_sag2 musique events --only-ids $IDS --shuffle-passages 0
+  loop w300_shuffled_head musique events --only-ids $IDS --dedup --head heads/events.npz --shuffle-passages 0
+  loop w300_shuffled_head_order_free musique events --only-ids $IDS --dedup --head heads/order_free/events.npz --shuffle-passages 0
+  for r in w300_shuffled_sag2 w300_shuffled_head w300_shuffled_head_order_free; do save $r musique pool; done
+  local R=$RUNS/recall
+  $WB check-order --head $R/w300_head.json.gz --base $R/w300_sag2.json.gz --shuffled-head $R/w300_shuffled_head.json.gz --shuffled-base $R/w300_shuffled_sag2.json.gz
+}
+locomo() {
+  loop locomo_sag2 locomo events $ORDER
+  loop locomo_head_no_embedder locomo events --dedup --head $HEADS/events_no_embedder.npz $ORDER
+  loop locomo_full locomo events $FIXES --head $HEADS/full.npz $ORDER
+  [ -s $RUNS/locomo_rag.json ] || $WB locomo-rag --pool-dir $DATA/locomo ${BENCHMARKS:+--benchmarks $BENCHMARKS} --model $LM --embedder $EMB --reranker $RER --out $RUNS/locomo_rag.json
+  $WB locomo --pool-dir $DATA/locomo --sag2 $RUNS/locomo_sag2.jsonl --no-embedder $RUNS/locomo_head_no_embedder.jsonl --full $RUNS/locomo_full.jsonl \
+    --rag $RUNS/locomo_rag.json --save $RUNS/recall/locomo.json.gz
+}
 passages() {
   loop w300_passages_sag2 musique passages --only-ids $IDS $ORDER
   loop w300_passages_head musique passages --only-ids $IDS --dedup --head $HEADS/passages.npz $ORDER
@@ -97,4 +116,4 @@ checks() {
 }
 judge() { $WB judge-train --reads data/judge_reads_musique.jsonl.gz $DATA/musique_train/pool.npz --model $LM --out $RUNS/judge; }
 [ $# -gt 0 ] || { sed -n '2,/^set -eu/p' "$0"; exit 1; }
-for step in "$@"; do case $step in pools|heads|main|fixes|embedder|passages|answers|thinking|checks|judge) $step;; *) echo "unknown step $step"; exit 1;; esac; done
+for step in "$@"; do case $step in pools|heads|main|fixes|embedder|order|locomo|passages|answers|thinking|checks|judge) $step;; *) echo "unknown step $step"; exit 1;; esac; done

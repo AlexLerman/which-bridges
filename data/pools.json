@@ -34,5 +34,14 @@
   "off_sha256": "e4a9bffacfcdd138a65463c521a948eb4dbbfaa19b665b5947fca68fef85e6b3",
   "passage_sha256": "f138cf33b2a48e7f0fc23d5ae6c25cec089e004c96b2d68410bc9af3578caed5",
   "gold_sha256": "0a7726fb758d74ffbd8ea50bcd296df3859b9faba4321137ddce9e98db18baaf"
+ },
+ "locomo": {
+  "passages": 272,
+  "events": 8383,
+  "questions": 1536,
+  "ids_sha256": "f12b55895277f3cd715b4762cd3e97990c9149cf6f8523b95504d9806920cc6d",
+  "off_sha256": "5a4c04366924b6f8f7da0a78ddc1f245b55bb384e90dd99b44af7b2db27e4843",
+  "passage_sha256": "8f5ec11383ddeefb25c564419fbd5c93b45fbeb649249dc344b0f4961c353cd7",
+  "gold_sha256": "50199ea5c0a2ba7904b0f4294ece173232e155d4ee71b42a9da143d83cce303f"
  }
 }

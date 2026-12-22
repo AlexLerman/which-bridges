@@ -1,5 +1,5 @@
 """Pools and gold from the public files: HippoRAG 2's 1,000-question subsets (MuSiQue, 2WikiMultiHopQA, HotpotQA; test
-only) and 1,000 questions of MuSiQue's training split (the head's fit).
+only), LoCoMo (test only; locomo.py) and 1,000 questions of MuSiQue's training split (the head's fit).
 
 Layout under a data folder D (default: pools/):
   D/<set>/pool.npz            events, D/<set>/pool_passages.npz whole passages
@@ -20,13 +20,14 @@ import re
 
 import numpy as np
 
+from . import locomo
 from .pool import Pool, map_gold, passage_pool, save_pool
 from .text import cut_events, normalize_words, sentence_ends, stamp
 
 REPO = "osunlp/HippoRAG_2"
 REVISION = "5ec05b38deecc3318bb432c69865959c56058990"
 FILES = {"musique": "musique.json", "2wiki": "2wikimultihopqa.json", "hotpotqa": "hotpotqa.json"}
-SETS = (*FILES, "musique_train")
+SETS = (*FILES, "locomo", "musique_train")
 
 
 def find_file(name: str, directory: Path | None) -> Path:
@@ -65,7 +66,7 @@ def ordered(items: list[dict], per_type: int = 1000) -> list[dict]:
 
 def passages_of(items: list[dict]) -> dict[tuple[str, str], int]:
     """Every distinct (title, text) of the questions' paragraphs, numbered in question order. NOTE: a question's
-    paragraphs, gold and distractors, therefore sit side by side in the pool (see the README on order-free features)."""
+    paragraphs, gold and distractors, therefore sit side by side in the pool (see the README, "The order of the corpus")."""
     seen: dict[tuple[str, str], int] = {}
     for q in items:
         for t, x, _ in q["paragraphs"]:
@@ -152,7 +153,8 @@ def build(name: str, tokenizer, out: Path, benchmarks: Path | None = None, musiq
           train_ids: Path | None = None) -> tuple[Pool, list[dict]]:
     """Writes D/<name>/ (see the module's docstring) and returns the event pool and its gold rows."""
     test_name = "musique" if name == "musique_train" else name
-    raw = json.loads(find_file(test_name, benchmarks).read_text(encoding="utf-8"))
+    d = Path(out) / name
+    raw = json.loads((locomo.find_file(benchmarks, d) if name == "locomo" else find_file(test_name, benchmarks)).read_text(encoding="utf-8"))
     val: dict[str, bool] = {}
     if name == "musique_train":
         if musique_train is None or train_ids is None:
@@ -172,7 +174,7 @@ def build(name: str, tokenizer, out: Path, benchmarks: Path | None = None, musiq
         raw = [without_test_passages(found[i], test_paragraphs) for i in listed["ids"]]
         items = [convert(name, x) for x in raw]  # the listed order is the pool's
     else:
-        items = ordered([convert(name, x) for x in raw])
+        items = ordered(locomo.items(raw) if name == "locomo" else [convert(name, x) for x in raw])
     number = passages_of(items)
     ends = sentence_ends(tokenizer)
     ids, off, passage = [], [0], []
@@ -181,14 +183,20 @@ def build(name: str, tokenizer, out: Path, benchmarks: Path | None = None, musiq
             ids += ev
             off.append(len(ids))
             passage.append(p)
-    d = Path(out) / name
     save_pool(d / "pool.npz", ids, off, passage)
     pool = Pool(d / "pool.npz")
     runs, text = pool.by_passage(), {}
     rows = []
+    if name == "locomo":
+        turns = locomo.event_turns(raw, number, pool, tokenizer.decode)
+        (d / "event_turns.json").write_text(json.dumps(turns))
     for q in items:
         own = {t: number[(t, x)] for t, x, s in q["paragraphs"] if s}
         gold = list(dict.fromkeys(number[(t, x)] for t, x, s in q["paragraphs"] if s))
+        if name == "locomo":
+            row = locomo.gold_row(q, gold, runs, turns)
+            rows.append({"id": q["id"], "question": q["question"], "answer": q["answer"], "aliases": [], "hops": len(row["chain"]), **row})
+            continue
         for p in gold:
             for e in runs[p]:
                 if e not in text:
@@ -233,7 +241,7 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("sets", nargs="+", choices=SETS)
     ap.add_argument("--model", type=Path, required=True, help="the Qwen3.5-4B folder (its tokenizer only)")
     ap.add_argument("--out", type=Path, default=Path("pools"))
-    ap.add_argument("--benchmarks", type=Path, help="a folder with HippoRAG 2's files (default: download them)")
+    ap.add_argument("--benchmarks", type=Path, help="a folder with HippoRAG 2's files and locomo10.json (default: download them)")
     ap.add_argument("--musique-train", type=Path, help="MuSiQue's musique_ans_v1.0_train.jsonl (musique_train)")
     ap.add_argument("--train-ids", type=Path, default=Path("data/musique_train_ids.json"))
     ap.add_argument("--expect", type=Path, default=Path("data/pools.json"), help="the paper's pools; a difference stops")

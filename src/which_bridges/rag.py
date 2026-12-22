@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 from pathlib import Path
@@ -22,25 +22,31 @@ from .text import normalize_words, stamp
 class Chunk:
     text: str
     passage: int
+    labels: list = field(default_factory=list)  # of the parts it was cut from
 
 
 def split_sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?])\s+|\n", text) if s.strip()]
 
 
-def sentence_chunks(passages: list[str], n_tokens, sentences: int = 2, min_tokens: int = 8) -> list[Chunk]:
-    """Chunks of `sentences` sentences within each passage; a sentence under min_tokens tokens joins the next."""
+def sentence_chunks(passages: list, n_tokens, sentences: int = 2, min_tokens: int = 8) -> list[Chunk]:
+    """Chunks of `sentences` sentences within each passage; a sentence under min_tokens tokens joins the next. A passage is
+    its text, or a list of (text, label) parts, whose labels its chunks carry."""
     out = []
-    for p, text in enumerate(passages):
-        merged, buf = [], []
-        for s in split_sentences(text):
-            buf.append(s)
-            if n_tokens(" ".join(buf)) >= min_tokens:
-                merged.append(" ".join(buf))
-                buf = []
+    for p, parts in enumerate(passages):
+        merged, buf, labels = [], [], []
+        for text, label in [(parts, None)] if isinstance(parts, str) else parts:
+            for s in split_sentences(text):
+                buf.append(s)
+                labels.append(label)
+                if n_tokens(" ".join(buf)) >= min_tokens:
+                    merged.append((" ".join(buf), labels))
+                    buf, labels = [], []
         if buf:
-            merged.append(" ".join(buf))
-        out += [Chunk(" ".join(merged[i: i + sentences]), p) for i in range(0, len(merged), sentences)]
+            merged.append((" ".join(buf), labels))
+        for i in range(0, len(merged), sentences):
+            part = merged[i: i + sentences]
+            out.append(Chunk(" ".join(t for t, _ in part), p, [x for _, ls in part for x in ls]))
     return out
 
 
