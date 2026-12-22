@@ -69,6 +69,7 @@ def test_every_command(built, models, capsys):
     assert len(read_rows(d / "train.jsonl.loop")) == 15
     for position in ("corpus", "passage"):
         main(["fit", "--dump", str(d / "cands"), "--pool", str(train / "pool.npz"), "--position", position, "--C", "0.01", "--out", str(d / f"{position}.npz")])
+    main(["check-groups", "--dump", str(d / "cands"), "--pool", str(train / "pool.npz"), "--C", "0.01", "--draws", "1", "--position", "passage"])
     main(["check-layout", "--dump", str(d / "cands"), "--pool", str(train / "pool.npz"), "--C", "0.01"])
     # the test loops
     common = ["run", "--pool", str(test / "pool.npz"), "--questions", str(test / "gold.jsonl"), *models_, "--embeddings", str(d / "emb"), "--round0-top", "8"]

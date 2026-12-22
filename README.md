@@ -63,10 +63,10 @@ where it stopped. Run one GPU job at a time.
 | --- | --- | --- | --- |
 | Main results; the gain, paired; budget figure | `main`, `gain`, `budget` | `main` | 6 loops, 2-2.5 h each |
 | The head and the fixes | `fixes` | `fixes` (after `main`) | 4 loops, 2-2.5 h each |
-| With and without an embedder | `embedder` | `embedder` | 5 loops of 300 questions |
-| Events or passages | `passages` | `passages` (after `embedder`, `fixes`) | ~10 h for the 1,000 questions, ~3 h for each 300 |
+| With and without an embedder | `embedder` | `embedder` | 5 loops of 300 questions, 40-60 min each |
+| Events or passages | `passages` | `passages` (after `embedder`, `fixes`) | ~10 h for the 1,000 questions, 3-4 h for each 300 |
 | Answers | `answers` | `answers` (after `passages`), then grade | ~25 min per 1,000 questions |
-| The reader that thinks | `thinking` | `thinking` (after `answers`) | |
+| The reader that thinks | `thinking` | `thinking` (after `answers`) | ~1.3 h for each of 2 runs |
 | Expansion diagnosis, head weights | `head` | `heads` | 4 loops of 145 questions, then CPU |
 | Feature groups, training size, file order | `groups` | `checks` (after `heads`, `main`) | CPU |
 | Judge training | - | `judge` (MuSiQue part only) | 3.4 h for the paper's judge |

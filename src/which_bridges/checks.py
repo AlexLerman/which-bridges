@@ -88,6 +88,7 @@ def main_groups(a: argparse.Namespace) -> None:
     cols = lambda keep, raw=True, z=True: np.array([i for i, f in enumerate(names) if raw and f in keep] + [i + n for i, f in enumerate(names) if z and f in keep])  # noqa: E731
     arms = {"all": cols(every), **{f"- {g}": cols(every - set(f)) for g, f in GROUPS.items()},
             **{f"{g} only": cols(set(f)) for g, f in GROUPS.items()}, "raw only": cols(every, z=False), "z only": cols(every, raw=False)}
+    arms = {arm: c for arm, c in arms.items() if len(c)}  # a group left out of the dump has no arm of its own
     recs = [r for r in recs if len(r["ev"])]
     out = Ranks(recs)
     for k in range(5):
@@ -99,11 +100,14 @@ def main_groups(a: argparse.Namespace) -> None:
                 out.add(arm, r, f(r["D"][:, c]))
         stamp(f"fold {k + 1}/5: {len(arms)} groups")
         qs = sorted({r["id"] for r in tr})
-        for size in SIZES:
+        for size in [s for s in SIZES if s <= len(qs)]:
             for d in range(a.draws):
                 pick = set(np.random.default_rng([k, size, d]).choice(qs, size, replace=False).tolist())
                 sub = [r for r in tr if r["id"] in pick]
-                f = fit_scorer([r["D"] for r in sub], np.concatenate([r["y"] for r in sub]), a.C)
+                y = np.concatenate([r["y"] for r in sub])
+                if not y.any():
+                    raise SystemExit(f"draw {d} of {size} questions holds no gold candidate: too few questions for this check")
+                f = fit_scorer([r["D"] for r in sub], y, a.C)
                 for r in te:
                     out.add(f"{size} questions", r, f(r["D"]))
         stamp(f"fold {k + 1}/5: training sizes")

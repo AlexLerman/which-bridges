@@ -6,10 +6,10 @@
 #   heads       training candidates of the 145 training questions, then the five heads (four loops of 145 questions)
 #   main        main results, the paired gain, the budget figure: SAG2's loop and the full system on three sets (6 x 2-2.5 h)
 #   fixes       the head without the fixes and the fixes without the head, MuSiQue and 2Wiki (4 x 2-2.5 h)
-#   embedder    no embedder, hybrid round 0, on the weighted 300 (5 x ~40 min)
-#   passages    whole passages as units: the weighted 300 (2 x ~3 h) and all 1,000 (~10 h); needs `embedder` and `fixes`
+#   embedder    no embedder, hybrid round 0, on the weighted 300 (5 x 40-60 min)
+#   passages    whole passages as units: the weighted 300 (2 x 3-4 h) and all 1,000 (~10 h); needs `embedder` and `fixes`
 #   answers     the reader on every cut and on RAG (~25 min per 1,000 questions, RAG's retrieval extra); needs `passages`, `fixes`
-#   thinking    the thinking reader on the weighted 300; needs `answers`
+#   thinking    the thinking reader on the weighted 300 (2 x ~1.3 h); needs `answers`
 #   checks      feature groups, training sizes, the pool's file order (CPU); needs `heads`, `main`
 #   judge       trains the judge (~3.4 h on an RTX 4070 SUPER with MLX's CUDA build). The reads of the other sources are not in
 #               this repository, so this trains on the MuSiQue half: a different judge from the paper's.
