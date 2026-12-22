@@ -1,0 +1,38 @@
+{
+ "musique": {
+  "passages": 11656,
+  "events": 32586,
+  "questions": 1000,
+  "ids_sha256": "d92a1aa95f135e8171b6e3dc1b24adab1a7c55bac4e4f9870047ec6f435c0955",
+  "off_sha256": "4ca0ca0f6f528933c3e6d56e804ef74faf728adebb146480c92f1f575afb6629",
+  "passage_sha256": "c7344db2a092ee7d99cb811b51f83b6793ffebb9927e96bfdb20f2224aee77a4",
+  "gold_sha256": "90d48540d640d4e4ecd87ad237b6b7d0c0fdbf2f878d4adc9b2d13ff54eef23a"
+ },
+ "2wiki": {
+  "passages": 6120,
+  "events": 14596,
+  "questions": 1000,
+  "ids_sha256": "750a0ebe4f1037dfb2ceba62d44f1198b2f003fb5fe02dcfda095558f1e51c63",
+  "off_sha256": "b36f6fbf0cd0eb02c3f8333a104a67faa647d76076146e2cdb5741ab107d9126",
+  "passage_sha256": "caffffb24a086ca77c821f936a69966b9cfe8bdba373558cea145900b92d5fdc",
+  "gold_sha256": "a2d1dbc70ae0768c4548ee2b30442248a7a63c6911fd6972447fcf01b3b2e2ff"
+ },
+ "hotpotqa": {
+  "passages": 9811,
+  "events": 30876,
+  "questions": 1000,
+  "ids_sha256": "89f3fb936f5edc6c869442da52659596d9ea1ff15468702134d1c8b203ea1092",
+  "off_sha256": "d310bd11319205d55b9ae20df41230a16565c93bc6339e512fd295eea2799c31",
+  "passage_sha256": "b5fd30c44196f3fed123dc6afd92a9786ef202c3fe16fb0b7709261e16bcd03a",
+  "gold_sha256": "f138e03b767fd90759ea37fdaed9758eaea68bc284c97817a760ae7701f1435d"
+ },
+ "musique_train": {
+  "passages": 13561,
+  "events": 37020,
+  "questions": 1000,
+  "ids_sha256": "5d1f24be6ffecf97f5355b4342b3f7ba8a7d3f854cfe43a764a952a3aeca4035",
+  "off_sha256": "e4a9bffacfcdd138a65463c521a948eb4dbbfaa19b665b5947fca68fef85e6b3",
+  "passage_sha256": "f138cf33b2a48e7f0fc23d5ae6c25cec089e004c96b2d68410bc9af3578caed5",
+  "gold_sha256": "0a7726fb758d74ffbd8ea50bcd296df3859b9faba4321137ddce9e98db18baaf"
+ }
+}
