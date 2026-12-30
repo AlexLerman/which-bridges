@@ -142,7 +142,7 @@ fewer than 90% of its controls or repeats pass), and `grade-table` prints accura
 
 By default nothing leaves your machine. `run --hosted-judge MODEL` replaces the local judge with a paid decision model: `d1.3-ultra` (Liquid; key in
 `LIQUID_API_KEY`) or `gemini-decision-2` (Google; key in `GEMINI_API_KEY`). **It sends the questions and the passages to that company.** `--max-usd`
-stops a run before it could spend more. The answers are cached beside the output, so a rerun costs nothing.
+stops a run before it could spend more (d1.3-ultra cost about $2.50 for a loop of 1,000 questions in December 2026; we used Gemini's free tier). The answers are cached beside the output, so a rerun costs nothing.
 
 ```bash
 HOSTED_JUDGE=d1.3-ultra MAX_USD=10 bash scripts/reproduce.sh hosted
