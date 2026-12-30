@@ -1,11 +1,12 @@
 """What the reader gets from a finished loop: `select` cuts each question's ranking to the events to read.
 
-  k5     the first 5 events of the ranking
-  p5     the first 5 passages of the ranking, read whole (events or passages as the loop's units)
-  b600   the last pool's top events until their tokens reach 600
-  bsel   the last pool's events in score order, each added only while the total stays within the question's budget, taken
-         from another selection (--budget-from): the same tokens as five whole passages, never over
+k5     the first 5 events of the ranking
+p5     the first 5 passages of the ranking, read whole (events or passages as the loop's units)
+b600   the last pool's top events until their tokens reach 600
+bsel   the last pool's events in score order, each added only while the total stays within the question's budget, taken
+       from another selection (--budget-from): the same tokens as five whole passages, never over
 """
+
 from __future__ import annotations
 
 import argparse
@@ -21,8 +22,11 @@ from .text import stamp
 RULES = ("k5", "p5", "b600", "bsel")
 
 
-def cut(rule: str, rounds: list[dict], arm: str, units: Pool, events_of: dict[int, list[int]], budget: int | None = None) -> list[int]:
-    """The kept events (of the event pool, in corpus order). units: the loop's pool; events_of: passage -> its events."""
+def cut(
+    rule: str, rounds: list[dict], arm: str, units: Pool, events_of: dict[int, list[int]], budget: int | None = None
+) -> list[int]:
+    """The kept events (of the event pool, in corpus order). units: the loop's pool; events_of: passage -> its
+    events."""
     ranking, last, lg = arm_view(rounds, arm)
     if rule == "p5":
         ps = list(dict.fromkeys(int(units.passage[u]) for u in ranking))[:5]
@@ -60,16 +64,24 @@ def main(a: argparse.Namespace) -> None:
     if a.unit_pool:
         if a.rule != "p5":
             raise SystemExit("--unit-pool: only rule p5 is defined for a loop over passages")
-        if any(units.length(u) != sum(pool.length(e) for e in events_of[p]) for u, p in enumerate(units.passage.tolist())):
+        if any(
+            units.length(u) != sum(pool.length(e) for e in events_of[p]) for u, p in enumerate(units.passage.tolist())
+        ):
             raise SystemExit(f"{a.unit_pool} is not {a.pool}'s passages")
     if (a.rule == "bsel") != bool(a.budget_from):
         raise SystemExit("rule bsel and --budget-from go together")
-    budget = {q: sum(pool.length(e) for e in v) for q, v in json.loads(a.budget_from.read_text()).items()} if a.budget_from else {}
+    budget = (
+        {q: sum(pool.length(e) for e in v) for q, v in json.loads(a.budget_from.read_text()).items()}
+        if a.budget_from
+        else {}
+    )
     rows = read_loop(a.loop)
     if a.only_ids:
         rows = {q: rows[q] for q in json.loads(a.only_ids.read_text())}
     out = {q: cut(a.rule, r["rounds"], a.arm, units, events_of, budget.get(q)) for q, r in rows.items()}
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(out))
-    stamp(f"{a.out}: {a.rule} of {a.arm}, {len(out)} questions, {np.mean([len(v) for v in out.values()]):.1f} events and "
-          f"{np.mean([sum(pool.length(e) for e in v) for v in out.values()]):.0f} tokens a question")
+    stamp(
+        f"{a.out}: {a.rule} of {a.arm}, {len(out)} questions, {np.mean([len(v) for v in out.values()]):.1f} events and "
+        f"{np.mean([sum(pool.length(e) for e in v) for v in out.values()]):.0f} tokens a question"
+    )

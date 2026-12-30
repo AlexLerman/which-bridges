@@ -1,20 +1,31 @@
 """The head's 28 features of a candidate event, in the seven groups of the paper's Appendix."""
+
 from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 import time
+from pathlib import Path
 
 import numpy as np
 
 from .pool import Pool
-from .text import stamp
+from .text import stamp, time_left
 from .words import Unit, WordIndex, count_in, question_bm25, saturate, seed_weights, term_counts, unit_ranked
 
 GROUPS = {
-    "words": ("n_units", "max_act", "sum_act", "best_act_rank", "max_idf", "sum_idf", "max_cnt", "sum_cnt", "unit_bm25",
-              "in_unit_rank"),
+    "words": (
+        "n_units",
+        "max_act",
+        "sum_act",
+        "best_act_rank",
+        "max_idf",
+        "sum_idf",
+        "max_cnt",
+        "sum_cnt",
+        "unit_bm25",
+        "in_unit_rank",
+    ),
     "seed": ("seed_w", "seed_g", "seed_rank", "n_seeds"),
     "question": ("q_bm25",),
     "position": ("dt_seed", "win1", "win2", "win4", "win8"),
@@ -22,22 +33,50 @@ GROUPS = {
     "phrases": ("ph2_seed", "ph3_seed", "ph2_q", "ph3_q"),
     "embedder": ("tq_cos", "ts_max", "ts_mean"),
 }
-FEATURES = ("n_units", "max_act", "sum_act", "best_act_rank", "max_idf", "sum_idf", "max_cnt", "sum_cnt", "unit_bm25",
-            "q_bm25", "in_unit_rank", "seed_w", "seed_g", "seed_rank", "n_seeds", "len", "dt_seed", "win1", "win2", "win4",
-            "win8", "tq_cos", "ts_max", "ts_mean", "ph2_seed", "ph3_seed", "ph2_q", "ph3_q")
+FEATURES = (
+    "n_units",
+    "max_act",
+    "sum_act",
+    "best_act_rank",
+    "max_idf",
+    "sum_idf",
+    "max_cnt",
+    "sum_cnt",
+    "unit_bm25",
+    "q_bm25",
+    "in_unit_rank",
+    "seed_w",
+    "seed_g",
+    "seed_rank",
+    "n_seeds",
+    "len",
+    "dt_seed",
+    "win1",
+    "win2",
+    "win4",
+    "win8",
+    "tq_cos",
+    "ts_max",
+    "ts_mean",
+    "ph2_seed",
+    "ph3_seed",
+    "ph2_q",
+    "ph3_q",
+)
 POSITION, EMBEDDER, PHRASES = GROUPS["position"], GROUPS["embedder"], GROUPS["phrases"]
 
 # Which distance the five position features read.
-#   corpus   to the nearest seed over the pool's file order. A question's passages, gold and distractors, sit side by side
-#            in these pools, so this partly reads which passages were filed together;
-#   passage  inside a seed's own passage only, capped at CAP when no seed is in the candidate's passage: the order of the
-#            passages does not matter.
+#   corpus   to the nearest seed over the pool's file order. A question's passages, gold and distractors, sit side by
+#            side in these pools, so this partly reads which passages were filed together;
+#   passage  inside a seed's own passage only, capped at CAP when no seed is in the candidate's passage: the order of
+#            the passages does not matter.
 LAYOUTS = ("corpus", "passage")
 CAP = 50
 
 
-def position_features(ev: np.ndarray, seeds: np.ndarray, passage: np.ndarray, layout: str,
-                      place: np.ndarray | None = None) -> np.ndarray:
+def position_features(
+    ev: np.ndarray, seeds: np.ndarray, passage: np.ndarray, layout: str, place: np.ndarray | None = None
+) -> np.ndarray:
     """[n, 5] POSITION. place: each event's position when the passages are stored in another order."""
     if layout not in LAYOUTS:
         raise ValueError(f"layout {layout!r}: one of {LAYOUTS}")
@@ -59,10 +98,21 @@ def shuffled_place(passage: np.ndarray, seed: int) -> np.ndarray:
     return place
 
 
-def candidate_features(units: dict[int, Unit], act: list[tuple[int, float]], seeds: list[int], logit: dict[int, float],
-                       order: list[int], seed_of: np.ndarray, q_units: dict[int, Unit], judged: set[int], pool: Pool,
-                       k1: float, b: float, layout: str = "corpus",
-                       place: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+def candidate_features(
+    units: dict[int, Unit],
+    act: list[tuple[int, float]],
+    seeds: list[int],
+    logit: dict[int, float],
+    order: list[int],
+    seed_of: np.ndarray,
+    q_units: dict[int, Unit],
+    judged: set[int],
+    pool: Pool,
+    k1: float,
+    b: float,
+    layout: str = "corpus",
+    place: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
     """(events, [n, 28] features) of every unjudged event that a word of `act` reaches. `order`: the last pool, best
     first. The embedder and phrase columns are left at 0 for TextFeatures to fill."""
     w, g = seed_weights(seeds, logit, q_units)
@@ -75,8 +125,23 @@ def candidate_features(units: dict[int, Unit], act: list[tuple[int, float]], see
         best = max(tf, key=lambda d: (w[d] * (1 + math.log(tf[d])) * (1 + g[d]), -d))  # the seed behind the activation
         for pos, e in enumerate(unit_ranked(u, qb, judged, pool, k1, b)):
             cnt = count_in(u, e)
-            s = agg.setdefault(e, {"n": 0, "max_act": 0.0, "sum_act": 0.0, "rank": rk, "max_idf": 0.0, "sum_idf": 0.0,
-                                   "max_cnt": 0, "sum_cnt": 0, "bm25": 0.0, "pos": pos, "best": best, "seeds": set()})
+            s = agg.setdefault(
+                e,
+                {
+                    "n": 0,
+                    "max_act": 0.0,
+                    "sum_act": 0.0,
+                    "rank": rk,
+                    "max_idf": 0.0,
+                    "sum_idf": 0.0,
+                    "max_cnt": 0,
+                    "sum_cnt": 0,
+                    "bm25": 0.0,
+                    "pos": pos,
+                    "best": best,
+                    "seeds": set(),
+                },
+            )
             s["n"] += 1
             s["sum_act"] += a
             s["sum_idf"] += u.idf
@@ -93,19 +158,35 @@ def candidate_features(units: dict[int, Unit], act: list[tuple[int, float]], see
     F = np.zeros((len(evs), len(FEATURES)), np.float32)
     for i, e in enumerate(evs.tolist()):
         s, d = agg[e], agg[e]["best"]
-        F[i, :16] = (math.log1p(s["n"]), s["max_act"], s["sum_act"], math.log1p(s["rank"]), s["max_idf"], s["sum_idf"],
-                     math.log1p(s["max_cnt"]), math.log1p(s["sum_cnt"]), s["bm25"], qb.get(e, 0.0), math.log1p(s["pos"]),
-                     w[d], g[d], math.log1p(seed_rank.get(d, len(order))), len(s["seeds"]), math.log1p(pool.length(e)))
+        F[i, :16] = (
+            math.log1p(s["n"]),
+            s["max_act"],
+            s["sum_act"],
+            math.log1p(s["rank"]),
+            s["max_idf"],
+            s["sum_idf"],
+            math.log1p(s["max_cnt"]),
+            math.log1p(s["sum_cnt"]),
+            s["bm25"],
+            qb.get(e, 0.0),
+            math.log1p(s["pos"]),
+            w[d],
+            g[d],
+            math.log1p(seed_rank.get(d, len(order))),
+            len(s["seeds"]),
+            math.log1p(pool.length(e)),
+        )
     if len(evs):
         F[:, 16:21] = position_features(evs, np.array(seeds, np.int64), pool.passage, layout, place)
     return evs, F
 
 
-# --- phrases and the embedder --------------------------------------------------------------------------------------------
+# --- phrases and the embedder -----------------------------------------------------------------------------------------
 
 
 def ngram_table(seqs: list[np.ndarray], idf: np.ndarray, n: int, W: int) -> tuple[np.ndarray, np.ndarray]:
-    """(sorted keys, idf sums) of the word n-grams inside each sequence; an n-gram of hubs only (idf sum 0) is left out."""
+    """(sorted keys, idf sums) of the word n-grams inside each sequence; an n-gram of hubs only (idf sum 0) is left
+    out."""
     ks, vs = [], []
     for q in seqs:
         q = np.asarray(q, np.int64)
@@ -114,7 +195,7 @@ def ngram_table(seqs: list[np.ndarray], idf: np.ndarray, n: int, W: int) -> tupl
         m = len(q) - n + 1
         key, val = np.zeros(m, np.int64), np.zeros(m, np.float64)
         for j in range(n):
-            key, val = key * W + q[j: m + j], val + idf[q[j: m + j]]
+            key, val = key * W + q[j : m + j], val + idf[q[j : m + j]]
         ks.append(key[val > 0])
         vs.append(val[val > 0])
     if not ks:
@@ -123,7 +204,9 @@ def ngram_table(seqs: list[np.ndarray], idf: np.ndarray, n: int, W: int) -> tupl
     return k, np.concatenate(vs)[first]
 
 
-def phrase_best(words: WordIndex, pool: Pool, evs: np.ndarray, table: tuple[np.ndarray, np.ndarray], n: int) -> np.ndarray:
+def phrase_best(
+    words: WordIndex, pool: Pool, evs: np.ndarray, table: tuple[np.ndarray, np.ndarray], n: int
+) -> np.ndarray:
     """[len(evs)]: the best idf sum of an n-gram of the table found as adjacent words in each event (0 when none)."""
     out = np.zeros(len(evs), np.float32)
     K, V = table
@@ -140,19 +223,21 @@ def phrase_best(words: WordIndex, pool: Pool, evs: np.ndarray, table: tuple[np.n
     m, W = tot - n + 1, len(words.vocab)
     key = np.zeros(m, np.int64)
     for j in range(n):
-        key = key * W + seq[j: j + m]
+        key = key * W + seq[j : j + m]
     at = np.minimum(np.searchsorted(K, key), len(K) - 1)
-    hit = (pos[:m] == pos[n - 1:]) & (K[at] == key)
+    hit = (pos[:m] == pos[n - 1 :]) & (K[at] == key)
     np.maximum.at(out, pos[:m][hit], V[at[hit]].astype(np.float32))
     return out
 
 
 class TextFeatures:
-    """The embedder and phrase columns. The events' embeddings (each event's tokens decoded to text) are computed once per
-    pool and cached in `cache` (events.npy, meta.json with a checksum of the pool). dense=False: no embedder is loaded and
-    its three columns stay 0, for a head fitted without them."""
+    """The embedder and phrase columns. The events' embeddings (each event's tokens decoded to text) are computed once
+    per pool and cached in `cache` (events.npy, meta.json with a checksum of the pool). dense=False: no embedder is
+    loaded and its three columns stay 0, for a head fitted without them."""
 
-    def __init__(self, pool: Pool, words: WordIndex, cache: Path | None = None, decode=None, embedder=None, dense: bool = True):
+    def __init__(
+        self, pool: Pool, words: WordIndex, cache: Path | None = None, decode=None, embedder=None, dense: bool = True
+    ):
         self.pool, self.words, self.dense, self.V, self.embedder = pool, words, bool(dense), None, embedder
         if not self.dense:
             return
@@ -170,8 +255,7 @@ class TextFeatures:
             for a in range(0, pool.E, step):
                 texts = [decode(pool.tokens(e)) for e in range(a, min(a + step, pool.E))]
                 parts.append(embedder.embed([t if t.strip() else " " for t in texts]))
-                done, el = min(a + step, pool.E), time.perf_counter() - t0
-                stamp(f"event embeddings: {done}/{pool.E} | {el / 60:.1f} min elapsed, ~{el / done * (pool.E - done) / 60:.0f} min left")
+                stamp(f"event embeddings: {time_left(min(a + step, pool.E), pool.E, t0)}")
             np.save(f, np.concatenate(parts).astype(np.float16))
             meta.write_text(json.dumps(sig))
         self.V = np.load(f).astype(np.float32)
@@ -181,7 +265,9 @@ class TextFeatures:
             return None
         return self.embedder.embed([text], query=True)[0].astype(np.float16).astype(np.float32)
 
-    def fill(self, F: np.ndarray, evs: np.ndarray, seeds: list[int], q_vec: np.ndarray | None, q_seq: np.ndarray) -> None:
+    def fill(
+        self, F: np.ndarray, evs: np.ndarray, seeds: list[int], q_vec: np.ndarray | None, q_seq: np.ndarray
+    ) -> None:
         """Writes the embedder and phrase columns of candidate_features' F in place."""
         if not len(evs):
             return
@@ -194,7 +280,12 @@ class TextFeatures:
                 F[:, c["ts_max"]], F[:, c["ts_mean"]] = S.max(axis=1), S.mean(axis=1)
         w, W = self.words, len(self.words.vocab)
         seed_seqs = [w.event_seq(self.pool, d) for d in seeds]
-        for name, seqs, n in (("ph2_seed", seed_seqs, 2), ("ph3_seed", seed_seqs, 3), ("ph2_q", [q_seq], 2), ("ph3_q", [q_seq], 3)):
+        for name, seqs, n in (
+            ("ph2_seed", seed_seqs, 2),
+            ("ph3_seed", seed_seqs, 3),
+            ("ph2_q", [q_seq], 2),
+            ("ph3_q", [q_seq], 3),
+        ):
             F[:, c[name]] = phrase_best(w, self.pool, evs, ngram_table(seqs, w.idf, n, W), n)
 
 

@@ -2,6 +2,7 @@
 
 A row: {id, hops, chain, ev_gold, rounds: [{pool, logits, seeds, new, activated}], bm25 | hybrid: [[event, score]]}.
 Arms: E0 = round 0 judged, J1 = after one round, J2 = after two."""
+
 from __future__ import annotations
 
 import argparse
@@ -87,7 +88,7 @@ def paired_ci(diff, n_boot: int = 2000, seed: int = 0) -> tuple[float, float]:
     return float(np.quantile(m, 0.025)), float(np.quantile(m, 0.975))
 
 
-# --- commands: compare, recall --------------------------------------------------------------------------------------------
+# --- commands: compare, recall ----------------------------------------------------------------------------------------
 
 
 COMPARED = ("R@5", "R@10", "all@10", "R@16", "all@16", "judged", "every@600", "every@1500")
@@ -99,7 +100,9 @@ def load_measures(path: Path, pool: Path | None) -> tuple[dict[str, dict], dict[
         import gzip
 
         d = json.loads(gzip.decompress(Path(path).read_bytes()))
-        return {q: {arm: dict(zip(d["measures"], v)) for arm, v in arms.items()} for q, arms in d["questions"].items()}, d["hops"]
+        return {
+            q: {arm: dict(zip(d["measures"], v)) for arm, v in arms.items()} for q, arms in d["questions"].items()
+        }, d["hops"]
     if pool is None:
         raise SystemExit(f"{path}: a loop.jsonl needs its pool")
     p, rows = Pool(pool), read_loop(path)
@@ -110,8 +113,12 @@ def save_measures(path: Path, per: dict[str, dict], hops: dict[str, int], note: 
     import gzip
 
     names = list(next(iter(per.values()))[ARMS[0]])
-    d = {"note": note, "measures": names, "hops": hops,
-         "questions": {q: {arm: [m[arm][n] for n in names] for arm in ARMS} for q, m in per.items()}}
+    d = {
+        "note": note,
+        "measures": names,
+        "hops": hops,
+        "questions": {q: {arm: [m[arm][n] for n in names] for arm in ARMS} for q, m in per.items()},
+    }
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_bytes(gzip.compress(json.dumps(d, separators=(",", ":")).encode(), mtime=0))
 
@@ -120,16 +127,28 @@ def compare(new: dict, base: dict, hops: dict[str, int], measures=COMPARED) -> t
     ids = [q for q in base if q in new]
     if not ids:
         raise SystemExit("no question in both")
-    lines = [f"{len(ids)} questions; values in %, differences new - base with 95% paired bootstrap intervals", "",
-             "| arm | measure | new | base | difference | better / worse |", "| --- | --- | --- | --- | --- | --- |"]
+    lines = [
+        f"{len(ids)} questions; values in %, differences new - base with 95% paired bootstrap intervals",
+        "",
+        "| arm | measure | new | base | difference | better / worse |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
     out = {}
     for arm in ARMS:
         for k in measures:
             x, y = (100 * np.array([s[q][arm][k] for q in ids]) for s in (new, base))
             lo, hi = paired_ci(x - y)
-            out[f"{arm} {k}"] = {"new": float(x.mean()), "base": float(y.mean()), "diff": float((x - y).mean()), "lo": lo, "hi": hi}
-            lines.append(f"| {arm} | {k} | {x.mean():.1f} | {y.mean():.1f} | {(x - y).mean():+.1f} [{lo:+.1f}, {hi:+.1f}] | "
-                         f"{int((x > y).sum())} / {int((x < y).sum())} |")
+            out[f"{arm} {k}"] = {
+                "new": float(x.mean()),
+                "base": float(y.mean()),
+                "diff": float((x - y).mean()),
+                "lo": lo,
+                "hi": hi,
+            }
+            lines.append(
+                f"| {arm} | {k} | {x.mean():.1f} | {y.mean():.1f} | {(x - y).mean():+.1f} [{lo:+.1f}, {hi:+.1f}] | "
+                f"{int((x > y).sum())} / {int((x < y).sum())} |"
+            )
     lines += ["", "J2 every@600 by hop count (new / base):"]
     for h in sorted({hops[q] for q in ids}):
         ix = [q for q in ids if hops[q] == h]
@@ -158,8 +177,12 @@ def main_compare(a: argparse.Namespace) -> None:
 
 
 def add_order_arguments(ap: argparse.ArgumentParser) -> None:
-    for n, text in (("head", "the head, file order"), ("base", "our SAG2 loop, file order"), ("shuffled-head", "the head, passages shuffled"),
-                    ("shuffled-base", "our SAG2 loop, passages shuffled")):
+    for n, text in (
+        ("head", "the head, file order"),
+        ("base", "our SAG2 loop, file order"),
+        ("shuffled-head", "the head, passages shuffled"),
+        ("shuffled-base", "our SAG2 loop, passages shuffled"),
+    ):
         ap.add_argument(f"--{n}", type=Path, required=True, help=text + ": loop.jsonl, or a results/*.json.gz")
     ap.add_argument("--pool", type=Path, help="the pool.npz of the loop.jsonl files")
 
@@ -170,14 +193,23 @@ def main_order(a: argparse.Namespace) -> None:
     ids = sorted(runs["shuffled_head"])  # the file-order runs may hold more questions
     if sorted(runs["shuffled_base"]) != ids or any(q not in runs[n] for n in ("head", "base") for q in ids):
         raise SystemExit("the shuffled runs must hold the same questions, and the others every one of them")
-    f = lambda d: "{:+.1f} [{:+.1f}, {:+.1f}]".format(*(100 * v for v in (d.mean(), *paired_ci(d))))  # noqa: E731
-    print(f"{len(ids)} questions, %, gains with 95% paired bootstrap intervals\n\n| measure | loop, file order | + head | gain | loop, shuffled | "
-          "+ head | gain | change in the gain |\n|" + " --- |" * 8)
+
+    def f(d):
+        return "{:+.1f} [{:+.1f}, {:+.1f}]".format(*(100 * v for v in (d.mean(), *paired_ci(d))))
+
+    print(
+        f"{len(ids)} questions, %, gains with 95% paired bootstrap intervals\n\n"
+        "| measure | loop, file order | + head | gain | loop, shuffled | + head | gain | change in the gain |\n"
+        "|" + " --- |" * 8
+    )
     for k in ("every@600", "all@16", "R@5"):
         x = {n: np.array([r[q]["J2"][k] for q in ids]) for n, r in runs.items()}
         g0, g1 = x["head"] - x["base"], x["shuffled_head"] - x["shuffled_base"]
         v = {n: f"{100 * y.mean():.1f}" for n, y in x.items()}
-        print(f"| {k} | {v['base']} | {v['head']} | {f(g0)} | {v['shuffled_base']} | {v['shuffled_head']} | {f(g1)} | {f(g1 - g0)} |")
+        print(
+            f"| {k} | {v['base']} | {v['head']} | {f(g0)} | "
+            f"{v['shuffled_base']} | {v['shuffled_head']} | {f(g1)} | {f(g1 - g0)} |"
+        )
 
 
 def add_share_arguments(ap: argparse.ArgumentParser) -> None:
@@ -193,16 +225,32 @@ def main_share(a: argparse.Namespace) -> None:
     if any(q not in x for x in (b, h) for q in ids):
         raise SystemExit("every question of the fusion needs its rows in the other two runs")
     ix = np.random.default_rng(0).integers(0, len(ids), size=(10_000, len(ids)))
-    ci = lambda v: tuple(np.quantile(v, (0.025, 0.975)))  # noqa: E731
-    gain = lambda d: "{:+.1f} [{:+.1f}, {:+.1f}]".format(100 * d.mean(), *ci(100 * d[ix].mean(1)))  # noqa: E731
-    print(f"{len(ids)} questions, %, 95% paired bootstrap intervals\n\n| measure | loop | fusion | head | fusion - loop | head - loop | "
-          "head - fusion | share of the head's gain |\n|" + " --- |" * 8)
+
+    def ci(v):
+        return tuple(np.quantile(v, (0.025, 0.975)))
+
+    def gain(d):
+        return "{:+.1f} [{:+.1f}, {:+.1f}]".format(100 * d.mean(), *ci(100 * d[ix].mean(1)))
+
+    print(
+        f"{len(ids)} questions, %, 95% paired bootstrap intervals\n\n"
+        "| measure | loop | fusion | head | fusion - loop | head - loop | head - fusion | share of the head's gain |\n"
+        "|" + " --- |" * 8
+    )
     for k in ("every@600", "all@16", "R@5"):
         x, y, z = (np.array([r[q]["J2"][k] for q in ids]) for r in (b, h, f))
         d = (y - x)[ix].mean(1)
-        share = "" if y.mean() <= x.mean() or (d <= 0).any() else "{:.0f}% [{:.0f}, {:.0f}]".format(
-            *(100 * v for v in ((z - x).mean() / (y - x).mean(), *ci((z - x)[ix].mean(1) / d))))
-        print(f"| {k} | {100 * x.mean():.1f} | {100 * z.mean():.1f} | {100 * y.mean():.1f} | {gain(z - x)} | {gain(y - x)} | {gain(y - z)} | {share} |")
+        share = (
+            ""
+            if y.mean() <= x.mean() or (d <= 0).any()
+            else "{:.0f}% [{:.0f}, {:.0f}]".format(
+                *(100 * v for v in ((z - x).mean() / (y - x).mean(), *ci((z - x)[ix].mean(1) / d)))
+            )
+        )
+        print(
+            f"| {k} | {100 * x.mean():.1f} | {100 * z.mean():.1f} | {100 * y.mean():.1f} | "
+            f"{gain(z - x)} | {gain(y - x)} | {gain(y - z)} | {share} |"
+        )
 
 
 def add_recall_arguments(ap: argparse.ArgumentParser) -> None:
@@ -212,14 +260,23 @@ def add_recall_arguments(ap: argparse.ArgumentParser) -> None:
 
 def main_recall(a: argparse.Namespace) -> None:
     cols = ("R@1", "R@2", "R@5", "R@10", "all@10", "all@16", "every@600", "tokens@600")
-    print("| run | arm | n | " + " | ".join(c.replace("all@10", "AE@10") for c in cols) + " |\n| --- | --- | --- |" + " --- |" * len(cols))
+    print(
+        "| run | arm | n | "
+        + " | ".join(c.replace("all@10", "AE@10") for c in cols)
+        + " |\n| --- | --- | --- |"
+        + " --- |" * len(cols)
+    )
     for spec in a.runs:
         name, rest = spec.split("=", 1)
         loop, _, pool = rest.partition(":")
         per, hops = load_measures(Path(loop), Path(pool) if pool else None)
         for arm in ARMS:
             v = {c: np.mean([m[arm][c] for m in per.values()]) for c in cols}
-            print(f"| {name} | {arm} | {len(per)} | " + " | ".join(f"{v[c]:.0f}" if c.startswith("tokens") else f"{100 * v[c]:.2f}" for c in cols) + " |")
+            print(
+                f"| {name} | {arm} | {len(per)} | "
+                + " | ".join(f"{v[c]:.0f}" if c.startswith("tokens") else f"{100 * v[c]:.2f}" for c in cols)
+                + " |"
+            )
         if a.save:
             save_measures(a.save / f"{name}.json.gz", per, hops)
 
@@ -235,4 +292,8 @@ def main_budget(a: argparse.Namespace) -> None:
         name, rest = spec.split("=", 1)
         loop, _, pool = rest.partition(":")
         per, _ = load_measures(Path(loop), Path(pool) if pool else None)
-        print(f"| {name} | " + " | ".join(f"{100 * np.mean([m[a.arm][f'every@{B}'] for m in per.values()]):.1f}" for B in BUDGETS) + " |")
+        print(
+            f"| {name} | "
+            + " | ".join(f"{100 * np.mean([m[a.arm][f'every@{B}'] for m in per.values()]):.1f}" for B in BUDGETS)
+            + " |"
+        )

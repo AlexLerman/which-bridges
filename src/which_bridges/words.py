@@ -1,8 +1,9 @@
 """Words as bridges: the pool's word index, BM25 and hybrid round 0, and the units a round's seeds open."""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -19,6 +20,7 @@ def idf_of(df: int, E: int, hub: float) -> float:
 @dataclass
 class Unit:
     """A word: where it occurs among the round's seed words, its events with counts, its idf."""
+
     members: np.ndarray
     events: np.ndarray  # sorted
     counts: np.ndarray
@@ -67,7 +69,7 @@ class WordIndex:
         return self.occ_word[lo:hi]
 
 
-# --- round 0 ------------------------------------------------------------------------------------------------------------
+# --- round 0 ----------------------------------------------------------------------------------------------------------
 
 
 class BM25Words:
@@ -98,7 +100,8 @@ class BM25Words:
 
 
 class HybridWords(BM25Words):
-    """BM25 and the embedder's cosine, each a full ranking of the events, fused by reciprocal rank: 1 / (rrf + 1 + rank)."""
+    """BM25 and the embedder's cosine, each a full ranking of the events, fused by reciprocal rank: 1 / (rrf + 1 +
+    rank)."""
 
     name = "hybrid"
 
@@ -115,7 +118,7 @@ class HybridWords(BM25Words):
         return fused
 
 
-# --- a round's units ----------------------------------------------------------------------------------------------------
+# --- a round's units --------------------------------------------------------------------------------------------------
 
 
 def seed_events(pool: Pool, seeds: list[int], n: int) -> tuple[list[int], list[int]]:
@@ -169,8 +172,15 @@ def term_counts(u: Unit, seed_of: np.ndarray) -> dict[int, int]:
     return tf
 
 
-def activate(seeds: list[int], logit: dict[int, float], seed_of: np.ndarray, units: dict[int, Unit], excluded: set[int],
-             q_units: dict[int, Unit], judged: set[int] | None = None) -> list[tuple[int, float]]:
+def activate(
+    seeds: list[int],
+    logit: dict[int, float],
+    seed_of: np.ndarray,
+    units: dict[int, Unit],
+    excluded: set[int],
+    q_units: dict[int, Unit],
+    judged: set[int] | None = None,
+) -> list[tuple[int, float]]:
     """Every eligible word by a(t) = max over seeds d of w(d) (1 + log tf(t, d)) idf(t) (1 + g(d)), best first. judged
     (the live-units fix): words whose events are all judged are left out."""
     w, g = seed_weights(seeds, logit, q_units)
@@ -183,8 +193,9 @@ def activate(seeds: list[int], logit: dict[int, float], seed_of: np.ndarray, uni
     return sorted(act, key=lambda x: (-x[1], x[0]))
 
 
-def take_top(act: list[tuple[int, float]], units: dict[int, Unit], L: int | None, judged: set[int],
-             dedup: bool) -> list[tuple[int, float]]:
+def take_top(
+    act: list[tuple[int, float]], units: dict[int, Unit], L: int | None, judged: set[int], dedup: bool
+) -> list[tuple[int, float]]:
     """The top L of activate()'s ranking; dedup (the duplicate rule): a word whose unjudged events equal an earlier kept
     word's is skipped."""
     if not dedup:
@@ -201,7 +212,7 @@ def take_top(act: list[tuple[int, float]], units: dict[int, Unit], L: int | None
     return out
 
 
-# --- BM25 inside a unit, and SAG2's expansion ---------------------------------------------------------------------------
+# --- BM25 inside a unit, and SAG2's expansion -------------------------------------------------------------------------
 
 
 def saturate(c: np.ndarray, length: np.ndarray, avg: float, k1: float, b: float) -> np.ndarray:
@@ -215,7 +226,9 @@ def question_bm25(q_units: dict[int, Unit], pool: Pool, k1: float, b: float) -> 
         if u.idf <= 0 or not len(u.events):
             continue
         ln = (pool.off[u.events + 1] - pool.off[u.events]).astype(np.float64)
-        for e, x in zip(u.events.tolist(), (u.idf * saturate(u.counts.astype(np.float64), ln, pool.avglen, k1, b)).tolist()):
+        for e, x in zip(
+            u.events.tolist(), (u.idf * saturate(u.counts.astype(np.float64), ln, pool.avglen, k1, b)).tolist()
+        ):
             terms.setdefault(e, []).append(x)
     return {e: sum(t) for e, t in terms.items()}
 
@@ -227,12 +240,22 @@ def unit_ranked(u: Unit, qb: dict[int, float], judged: set[int], pool: Pool, k1:
     if not len(ev):
         return []
     ln = (pool.off[ev + 1] - pool.off[ev]).astype(np.float64)
-    s = u.idf * saturate(c, ln, pool.avglen, k1, b) + np.fromiter((qb.get(e, 0.0) for e in ev.tolist()), np.float64, len(ev))
+    s = u.idf * saturate(c, ln, pool.avglen, k1, b) + np.fromiter(
+        (qb.get(e, 0.0) for e in ev.tolist()), np.float64, len(ev)
+    )
     return ev[np.lexsort((ev, -s))].tolist()
 
 
-def expand(activated: list[tuple[int, float]], units: dict[int, Unit], qb: dict[int, float], judged: set[int], pool: Pool,
-           N: int, k1: float, b: float) -> list[int]:
+def expand(
+    activated: list[tuple[int, float]],
+    units: dict[int, Unit],
+    qb: dict[int, float],
+    judged: set[int],
+    pool: Pool,
+    N: int,
+    k1: float,
+    b: float,
+) -> list[int]:
     """SAG2's expansion: the activated words' ranked events interleaved rank by rank, up to N new events."""
     lists = [unit_ranked(units[c], qb, judged, pool, k1, b) for c, _ in activated]
     out, seen, r = [], set(), 0

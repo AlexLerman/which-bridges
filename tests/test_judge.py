@@ -1,15 +1,16 @@
 """The decision pass and its training on a tiny random Qwen3.5."""
+
 import random
 
 import mlx.core as mx
 import mlx.nn as nn
-from mlx.utils import tree_flatten
 import numpy as np
 import pytest
-
 from conftest import make_model
-from which_bridges.decision_mode import DecisionConfig, DecisionMode, backbone_of
+from mlx.utils import tree_flatten
+
 from which_bridges import recurrence
+from which_bridges.decision_mode import DecisionConfig, DecisionMode, backbone_of
 from which_bridges.judge_train import evaluate, loss_and_grad, lr_at, sample_blocks, soft_loss, split
 
 LEAD, SEP, Q = [20, 21], [3], [40, 41, 42]
@@ -19,7 +20,10 @@ REGION = (len(LEAD), len(IDS) - len(Q))
 
 
 def attach(m, moved=True, **kw):
-    dm = DecisionMode(backbone_of(m), DecisionConfig(**{"depth": 8, "first_adapted": 3, "rank": 4, "alpha": 4.0, "n_queries": 2, **kw})).attach()
+    dm = DecisionMode(
+        backbone_of(m),
+        DecisionConfig(**{"depth": 8, "first_adapted": 3, "rank": 4, "alpha": 4.0, "n_queries": 2, **kw}),
+    ).attach()
     if moved:  # a non-trivial adapter
         mx.random.seed(1)
         for lo in dm.loras:
@@ -34,18 +38,30 @@ def test_a_block_from_the_cache_equals_one_pass():
     dm = attach(m, bidirectional=False)
     got, bb = dm(LEAD, EVENTS, SEP, Q), dm.backbone
     for k, e in enumerate(EVENTS):
-        x = mx.concatenate([bb.embed_tokens(mx.array(IDS)[None]), dm.queries.astype(mx.float32)[None], bb.embed_tokens(mx.array(e)[None])], axis=1)
+        x = mx.concatenate(
+            [
+                bb.embed_tokens(mx.array(IDS)[None]),
+                dm.queries.astype(mx.float32)[None],
+                bb.embed_tokens(mx.array(e)[None]),
+            ],
+            axis=1,
+        )
         with dm.on():
             for layer in dm.layers():
                 x = layer(x, mask=None if layer.is_linear else "causal", cache=None)
-        np.testing.assert_allclose(float(got[k]), float(dm.readout(dm.norm(x[:, -1].astype(mx.float32)))[0, 0]), atol=2e-4)
+        np.testing.assert_allclose(
+            float(got[k]), float(dm.readout(dm.norm(x[:, -1].astype(mx.float32)))[0, 0]), atol=2e-4
+        )
 
 
 def test_a_block_does_not_see_the_other_blocks():
     dm = attach(make_model())
     with dm.on():
         caches = dm.prefix(IDS, REGION)
-        a, b = np.array(dm.blocks(caches, EVENTS)), np.array(dm.blocks(caches, [EVENTS[0], [80, 81, 82, 83, 84], EVENTS[2]]))
+        a, b = (
+            np.array(dm.blocks(caches, EVENTS)),
+            np.array(dm.blocks(caches, [EVENTS[0], [80, 81, 82, 83, 84], EVENTS[2]])),
+        )
     np.testing.assert_allclose(a[[0, 2]], b[[0, 2]], atol=1e-5)
     assert abs(a[1] - b[1]) > 1e-6
 
@@ -71,7 +87,7 @@ def test_only_a_bidirectional_prefix_looks_ahead(bidirectional):
         ids = LEAD + EVENTS[0] + SEP + EVENTS[1] + SEP + later + SEP + Q
         with dm.on():
             k = np.array(dm.prefix(ids, (len(LEAD), len(ids) - len(Q)))[7].keys)
-        return k[:, :, len(LEAD): len(LEAD) + 3], k[:, :, -len(Q):]
+        return k[:, :, len(LEAD) : len(LEAD) + 3], k[:, :, -len(Q) :]
 
     (first1, q1), (first2, q2) = keys8([70, 71, 72, 73]), keys8([90, 91, 92, 93])
     assert not np.allclose(q1, q2)  # the question sees every event
@@ -104,7 +120,11 @@ def test_checkpointed_gradients_equal_the_plain_ones(quantize):
     p, w = mx.array([0.9, 0.1, 0.6]), mx.ones(3)
     out = []
     for ckpt in (False, True):
-        loss, g = nn.value_and_grad(dm, lambda d: soft_loss(d(LEAD, EVENTS, SEP, Q, checkpoint_prefix=ckpt), p, w))(dm)
+
+        def loss_of(d, ckpt=ckpt):
+            return soft_loss(d(LEAD, EVENTS, SEP, Q, checkpoint_prefix=ckpt), p, w)
+
+        loss, g = nn.value_and_grad(dm, loss_of)(dm)
         out.append((float(loss), {k: np.array(v) for k, v in tree_flatten(g)}))
     (l0, g0), (l1, g1) = out
     assert l0 == pytest.approx(l1, abs=1e-5) and set(g0) == set(g1) and np.abs(g0["loras.0.lora_a"]).sum() > 0
@@ -135,17 +155,30 @@ def test_sampled_blocks_estimate_the_whole_reads_loss():
 def test_schedule_and_measures():
     lrs = [lr_at(s, 100, 1e-4, 5e-6, 0.05) for s in range(100)]
     assert lrs[0] == pytest.approx(2e-5) and max(lrs) == pytest.approx(1e-4) and lrs[-1] < 6e-6
-    r = {"id": "a", "events": [3, 7], "tokens": [[0] * 100, [0] * 200], "p": [0.2, 0.9], "chain": [0, 1], "ev_gold": [[3], None], "passage": {3: 0, 7: 1}}
+    r = {
+        "id": "a",
+        "events": [3, 7],
+        "tokens": [[0] * 100, [0] * 200],
+        "p": [0.2, 0.9],
+        "chain": [0, 1],
+        "ev_gold": [[3], None],
+        "passage": {3: 0, 7: 1},
+    }
     m = evaluate([r], {"a": np.array([0.2, 0.7])})
     assert m["brier"] == pytest.approx(0.02) and m["every@150"] == 0.0 and m["every@300"] == 1.0
 
 
 def test_the_recurrent_layers_train_without_the_metal_kernel(monkeypatch):
-    """The kernel has no gradient, also not when a checkpointed layer runs again; reading with the judge keeps using it."""
+    """The kernel has no gradient, also not when a checkpointed layer runs again; reading with the judge keeps using
+    it."""
     from mlx_lm.models import qwen3_5
 
     used, update = [], qwen3_5.gated_delta_update
-    monkeypatch.setattr(qwen3_5, "gated_delta_update", lambda *a, use_kernel=True, **kw: used.append(use_kernel) or update(*a, use_kernel=use_kernel, **kw))
+    monkeypatch.setattr(
+        qwen3_5,
+        "gated_delta_update",
+        lambda *a, use_kernel=True, **kw: used.append(use_kernel) or update(*a, use_kernel=use_kernel, **kw),
+    )
     dm = attach(make_model())
     loss, g = loss_and_grad(dm)(LEAD, EVENTS, SEP, Q, mx.array([1.0, 0.0]), [0, 2], mx.array([1.0, 1.0]))
     mx.eval(loss, g)
@@ -159,11 +192,20 @@ def test_the_recurrent_layers_train_without_the_metal_kernel(monkeypatch):
 def test_the_chunked_recurrence_equals_the_loop_and_its_gradient(T):
     mx.random.seed(T)
     q, k = (0.3 * mx.random.normal((2, T, 2, 32)) for _ in range(2))
-    v, g, beta = mx.random.normal((2, T, 4, 8)), mx.random.uniform(0.6, 1.0, (2, T, 4)), mx.random.uniform(0.0, 1.0, (2, T, 4))
+    v, g, beta = (
+        mx.random.normal((2, T, 4, 8)),
+        mx.random.uniform(0.6, 1.0, (2, T, 4)),
+        mx.random.uniform(0.0, 1.0, (2, T, 4)),
+    )
     state = 0.1 * mx.random.normal((2, 4, 8, 32))
     for a, b in zip(recurrence.chunked(q, k, v, g, beta, state), recurrence.LOOP(q, k, v, g, beta, state)):
         np.testing.assert_allclose(np.array(a), np.array(b), atol=2e-4)
-    of = lambda f: mx.grad(lambda *x: sum((y * y).sum() for y in f(*x)), argnums=(0, 1, 2, 3, 4, 5))(q, k, v, g, beta, state)  # noqa: E731
+
+    def of(f):
+        return mx.grad(lambda *x: sum((y * y).sum() for y in f(*x)), argnums=(0, 1, 2, 3, 4, 5))(
+            q, k, v, g, beta, state
+        )
+
     for a, b in zip(of(recurrence.chunked), of(recurrence.LOOP)):
         np.testing.assert_allclose(np.array(a), np.array(b), atol=2e-3 * float(mx.abs(b).max()))
 
@@ -174,4 +216,6 @@ def test_training_leaves_the_loop_as_it_was():
     dm = attach(make_model())
     with recurrence.differentiable(dm.layers()):
         assert gated_delta.gated_delta_ops is recurrence.chunked
-    assert gated_delta.gated_delta_ops is recurrence.LOOP and not any(x.linear_attn.training for x in dm.layers() if x.is_linear)
+    assert gated_delta.gated_delta_ops is recurrence.LOOP and not any(
+        x.linear_attn.training for x in dm.layers() if x.is_linear
+    )

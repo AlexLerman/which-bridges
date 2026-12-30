@@ -20,5 +20,6 @@ jobs:
           cache: pip
           cache-dependency-path: constraints.txt
       - run: pip install -e ".[test]" -c constraints.txt
+      - run: pip install ruff==0.17.8 && ruff check . && ruff format --check .
       - run: python -m pytest -q
       - run: bash scripts/saved_tables.sh

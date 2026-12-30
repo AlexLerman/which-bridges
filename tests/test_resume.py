@@ -43,7 +43,9 @@ def test_paid_answers_survive_another_requests_failure(tmp_path, monkeypatch):
         return post
 
     def ask(broken=None):
-        judge = HostedJudge("d1.3-ultra", pool, lambda ids: "text", tmp_path / "loop.jsonl", workers=1, post=provider(broken))
+        judge = HostedJudge(
+            "d1.3-ultra", pool, lambda ids: "text", tmp_path / "loop.jsonl", workers=1, post=provider(broken)
+        )
         return judge.for_question({"id": "q", "question": "?"})([0, 1, 2, 3])
 
     with pytest.raises(SystemExit):

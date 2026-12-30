@@ -1,22 +1,24 @@
-"""The answer baseline, hybrid RAG + reranker: BM25 and Qwen3-Embedding-0.6B over two-sentence chunks of the same passages,
-fused by reciprocal rank; Qwen3-Reranker-0.6B reorders the fused top 50; the reader gets the top 16 chunks, each with its
-neighbour on either side, in corpus order. `rag` writes {question id: excerpts}, which `read --excerpts` answers from;
---out-short writes the best four chunks alone too (about as long as five events), from the same retrieval."""
+"""The answer baseline, hybrid RAG + reranker: BM25 and Qwen3-Embedding-0.6B over two-sentence chunks of the same
+passages, fused by reciprocal rank; Qwen3-Reranker-0.6B reorders the fused top 50; the reader gets the top 16 chunks,
+each with its neighbour on either side, in corpus order. `rag` writes {question id: excerpts}, which `read --excerpts`
+answers from; --out-short writes the best four chunks alone too (about as long as five events), from the same
+retrieval."""
+
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from dataclasses import dataclass, field
 import json
 import math
-from pathlib import Path
 import re
 import time
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
 from .data import read_rows
-from .text import normalize_words, stamp
+from .text import normalize_words, stamp, time_left
 
 
 @dataclass
@@ -31,8 +33,8 @@ def split_sentences(text: str) -> list[str]:
 
 
 def sentence_chunks(passages: list, n_tokens, sentences: int = 2, min_tokens: int = 8) -> list[Chunk]:
-    """Chunks of `sentences` sentences within each passage; a sentence under min_tokens tokens joins the next. A passage is
-    its text, or a list of (text, label) parts, whose labels its chunks carry."""
+    """Chunks of `sentences` sentences within each passage; a sentence under min_tokens tokens joins the next. A passage
+    is its text, or a list of (text, label) parts, whose labels its chunks carry."""
     out = []
     for p, parts in enumerate(passages):
         merged, buf, labels = [], [], []
@@ -46,7 +48,7 @@ def sentence_chunks(passages: list, n_tokens, sentences: int = 2, min_tokens: in
         if buf:
             merged.append((" ".join(buf), labels))
         for i in range(0, len(merged), sentences):
-            part = merged[i: i + sentences]
+            part = merged[i : i + sentences]
             out.append(Chunk(" ".join(t for t, _ in part), p, [x for _, ls in part for x in ls]))
     return out
 
@@ -89,7 +91,11 @@ def pick(chunks: list[Chunk], ranked: list[int], top: int = 16, neighbours: int 
     """The top chunks and their neighbours in the same passage, in corpus order."""
     out = set()
     for i in ranked[:top]:
-        out |= {j for j in range(i - neighbours, i + neighbours + 1) if 0 <= j < len(chunks) and chunks[j].passage == chunks[i].passage}
+        out |= {
+            j
+            for j in range(i - neighbours, i + neighbours + 1)
+            if 0 <= j < len(chunks) and chunks[j].passage == chunks[i].passage
+        }
     return sorted(out)
 
 
@@ -121,7 +127,10 @@ def main(a: argparse.Namespace) -> None:
         want = set(json.loads(a.only_ids.read_text()))
         qs = [q for q in qs if q["id"] in want]
     out, short, t0 = {}, {}, time.perf_counter()
-    excerpts = lambda kept: "\n".join(f"[{passages[chunks[j].passage][0]}] {chunks[j].text}" for j in kept)  # noqa: E731
+
+    def excerpts(kept):
+        return "\n".join(f"[{passages[chunks[j].passage][0]}] {chunks[j].text}" for j in kept)
+
     for n, q in enumerate(qs, 1):
         fused = fuse([bm25.scores(q["question"]), V @ embedder.embed([q["question"]], query=True)[0]])
         head = np.argsort(-fused, kind="stable")[: a.rerank_top]
@@ -129,8 +138,7 @@ def main(a: argparse.Namespace) -> None:
         ranked = [int(i) for i in head[np.argsort(-sc, kind="stable")]]
         out[q["id"]], short[q["id"]] = excerpts(pick(chunks, ranked)), excerpts(pick(chunks, ranked, a.short_top, 0))
         if n % 10 == 0 or n == len(qs):
-            el = (time.perf_counter() - t0) / 60
-            stamp(f"{n}/{len(qs)} | {el:.1f} min elapsed, ~{el / n * (len(qs) - n):.0f} min left")
+            stamp(time_left(n, len(qs), t0))
     for path, x in ((a.out, out), (a.out_short, short)):
         if path:
             path.parent.mkdir(parents=True, exist_ok=True)

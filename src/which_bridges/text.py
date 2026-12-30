@@ -1,4 +1,5 @@
 """Words, answers and the sentence rule that cuts a passage into events."""
+
 from __future__ import annotations
 
 import re
@@ -10,6 +11,12 @@ _WORD = re.compile(r"[^\W_]+")
 
 def stamp(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def time_left(done: int, total: int, t0: float) -> str:
+    """Progress since t0 (time.perf_counter()), for a run's log."""
+    minutes = (time.perf_counter() - t0) / 60
+    return f"{done}/{total} | {minutes:.1f} min elapsed, ~{minutes / done * (total - done):.0f} min left"
 
 
 def normalize_words(text: str) -> list[str]:
@@ -40,7 +47,7 @@ def event_words(texts: list[str]) -> list[tuple[int, str]]:
     return out
 
 
-# --- events: at most two sentences of a passage ------------------------------------------------------------------------
+# --- events: at most two sentences of a passage -----------------------------------------------------------------------
 
 
 def sentence_ends(tokenizer) -> set[int]:
@@ -57,7 +64,9 @@ def sentence_ends(tokenizer) -> set[int]:
     return out
 
 
-def cut_events(ids: list[int], ends: set[int], sentences: int = 2, min_tokens: int = 8, max_tokens: int = 64) -> list[list[int]]:
+def cut_events(
+    ids: list[int], ends: set[int], sentences: int = 2, min_tokens: int = 8, max_tokens: int = 64
+) -> list[list[int]]:
     """A passage's token ids cut into events: after `sentences` sentence ends (an end counts once the event has
     min_tokens, and not right after another end) or at max_tokens."""
     out, start, seen, n = [], 0, 0, len(ids)
@@ -66,7 +75,7 @@ def cut_events(ids: list[int], ends: set[int], sentences: int = 2, min_tokens: i
         empty = i > start and ids[i - 1] in ends
         seen += t in ends and length >= min_tokens and not empty
         if length >= max_tokens or seen >= sentences or (i == n - 1 and length >= min_tokens):
-            out.append(ids[start: i + 1])
+            out.append(ids[start : i + 1])
             start, seen = i + 1, 0
     if start < n:
         out.append(ids[start:])

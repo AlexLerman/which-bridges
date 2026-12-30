@@ -4,28 +4,29 @@ probabilities (the paper: mammoth-1) on reads of training questions.
 A read is one line of a .jsonl: {id, question, events, p, val, chain, ev_gold}, where p[i] is the teacher's probability
 that events[i] is needed. The events' tokens come from a pool (--reads FILE POOL.npz), or from the read itself
 ("tokens": one id list per event; --more-reads FILE). Loss: cross-entropy to p as a soft target + the Brier score.
-Of the first file's reads, those marked val are held out and reported at the end, and a tenth of the others validates; in
-the other files the reads marked val validate. The checkpoint with the lowest validation Brier score (the mean of the two
-groups) is kept.
+Of the first file's reads, those marked val are held out and reported at the end, and a tenth of the others validates;
+in the other files the reads marked val validate. The checkpoint with the lowest validation Brier score (the mean of the
+two groups) is kept.
 
-The paper: 1,805 training reads (855 MuSiQue, 950 of other sources), 3 epochs, on an RTX 4070 SUPER with 12 GB (MLX's CUDA
-build). Training on another device or MLX version will not give the same weights bit for bit.
+The paper: 1,805 training reads (855 MuSiQue, 950 of other sources), 3 epochs, on an RTX 4070 SUPER with 12 GB (MLX's
+CUDA build). Training on another device or MLX version will not give the same weights bit for bit.
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import math
-from pathlib import Path
 import random
 import time
+from pathlib import Path
 
 import numpy as np
 
 from .data import read_rows
 from .measures import cut_budget, hops_kept
 from .pool import Pool
-from .text import stamp
+from .text import stamp, time_left
 
 BRIER = 1.0
 
@@ -34,7 +35,11 @@ def load_reads(path: Path, pool: Pool | None = None) -> list[dict]:
     out = []
     for r in read_rows(path):
         if pool is not None:
-            r = {**r, "tokens": [pool.tokens(e) for e in r["events"]], "passage": {e: int(pool.passage[e]) for e in r["events"]}}
+            r = {
+                **r,
+                "tokens": [pool.tokens(e) for e in r["events"]],
+                "passage": {e: int(pool.passage[e]) for e in r["events"]},
+            }
         if not len(r["events"]) == len(r["p"]) == len(r["tokens"]):
             raise SystemExit(f"{path}: {r['id']}: events, p and tokens differ in length")
         out.append(r)
@@ -101,8 +106,26 @@ def evaluate(rows: list[dict], preds: dict[str, np.ndarray]) -> dict:
     out = {"brier": float(np.mean((p - t) ** 2)), "mean_p": float(p.mean()), "teacher_mean_p": float(t.mean())}
     if all("chain" in r and "passage" in r for r in rows):
         for B in (150, 300, 600):
-            out[f"every@{B}"] = float(np.mean([all(hops_kept(r["chain"], r["ev_gold"], cut_budget(
-                r["events"], preds[r["id"]], dict(zip(r["events"], map(len, r["tokens"]))).__getitem__, B), r["passage"])) for r in rows]))
+            out[f"every@{B}"] = float(
+                np.mean(
+                    [
+                        all(
+                            hops_kept(
+                                r["chain"],
+                                r["ev_gold"],
+                                cut_budget(
+                                    r["events"],
+                                    preds[r["id"]],
+                                    dict(zip(r["events"], map(len, r["tokens"]))).__getitem__,
+                                    B,
+                                ),
+                                r["passage"],
+                            )
+                        )
+                        for r in rows
+                    ]
+                )
+            )
     return out
 
 
@@ -112,8 +135,12 @@ def loss_and_grad(dm):
 
     from .recurrence import differentiable
 
-    grad = nn.value_and_grad(dm, lambda dm, lead, events, sep, q, p, subset, w: soft_loss(
-        dm(lead, events, sep, q, subset=subset, checkpoint_prefix=True), p, w))
+    grad = nn.value_and_grad(
+        dm,
+        lambda dm, lead, events, sep, q, p, subset, w: soft_loss(
+            dm(lead, events, sep, q, subset=subset, checkpoint_prefix=True), p, w
+        ),
+    )
 
     def run(*args):
         with differentiable(dm.layers()):  # around the whole call: checkpointed layers run again for the gradient
@@ -160,8 +187,10 @@ def train(dm, tok, tr: list[dict], va: list[dict], va2: list[dict], held: list[d
     opt = optim.AdamW(learning_rate=a.lr, weight_decay=0.0)
     steps = a.max_steps or a.epochs * len(tr)
     total = math.ceil(steps / a.grad_accum)
-    stamp(f"{len(tr)} training reads, {len(va)} + {len(va2)} validation, {len(held)} held out; {steps} steps; "
-          f"{sum(int(np.prod(v.shape)) for v in dm.trainable().values()) / 1e6:.2f}M weights")
+    stamp(
+        f"{len(tr)} training reads, {len(va)} + {len(va2)} validation, {len(held)} held out; {steps} steps; "
+        f"{sum(int(np.prod(v.shape)) for v in dm.trainable().values()) / 1e6:.2f}M weights"
+    )
 
     grad = loss_and_grad(dm)
     rng, log = random.Random(1), (a.out / "log.jsonl").open("a")
@@ -188,14 +217,13 @@ def train(dm, tok, tr: list[dict], va: list[dict], va2: list[dict], held: list[d
             step += 1
             if n_acc == a.grad_accum or step == steps:
                 opt.learning_rate = lr_at(opt_step, total, a.lr, a.lr_min, a.warmup)
-                opt.update(dm, tree_map(lambda x: x / n_acc, acc))
+                opt.update(dm, tree_map(lambda x, n=n_acc: x / n, acc))
                 mx.eval(dm.trainable_parameters(), opt.state)
                 acc, n_acc, opt_step = None, 0, opt_step + 1
             del g
             losses.append(float(loss))
             if step % 25 == 0 or step == steps:
-                el = (time.perf_counter() - t0) / 60
-                stamp(f"step {step}/{steps} | loss {np.mean(losses[-25:]):.4f} | {el:.1f} min elapsed, ~{el / step * (steps - step):.0f} min left")
+                stamp(f"step {time_left(step, steps, t0)} | loss {np.mean(losses[-25:]):.4f}")
             if step % a.eval_every == 0 or step == steps or step % len(tr) == 0:
                 v = validate()
                 if v < best:
@@ -204,7 +232,9 @@ def train(dm, tok, tr: list[dict], va: list[dict], va2: list[dict], held: list[d
                     stamp(f"saved (step {step}, validation Brier {v:.5f})")
             mx.clear_cache()
     if best_step < 0:
-        raise SystemExit("no checkpoint: the validation score was never a number (no validation reads, or training diverged)")
+        raise SystemExit(
+            "no checkpoint: the validation score was never a number (no validation reads, or training diverged)"
+        )
     dm.load_weights(list(mx.load(str(weights)).items()))
     if held:
         m = evaluate(held, {r["id"]: predict(dm, encode, r, a.blocks) for r in held})

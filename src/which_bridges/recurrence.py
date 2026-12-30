@@ -1,13 +1,15 @@
-"""The recurrence of Qwen3.5's Gated DeltaNet layers in chunks (Yang et al., NeurIPS 2024, "Parallelizing Linear Transformers
-with the Delta Rule over Sequence Length").
+"""The recurrence of Qwen3.5's Gated DeltaNet layers in chunks (Yang et al., NeurIPS 2024, "Parallelizing Linear
+Transformers with the Delta Rule over Sequence Length").
 
-mlx-lm runs these layers with a Metal kernel, which has no gradient, and otherwise one token at a time. Within a chunk of C
-tokens the updates come from one small triangular inverse and matrix products; only the state goes from chunk to chunk. The
-same math as the loop: results differ by rounding. The judge trains with it, and without Metal everything runs with it.
+mlx-lm runs these layers with a Metal kernel, which has no gradient, and otherwise one token at a time. Within a chunk
+of C tokens the updates come from one small triangular inverse and matrix products; only the state goes from chunk to
+chunk. The same math as the loop: results differ by rounding. The judge trains with it, and without Metal everything
+runs with it.
 
     S_t = g_t S_{t-1} + u_t k_t^T,   u_t = beta_t (v_t - g_t S_{t-1} k_t),   y_t = S_t q_t
 With S_0 the chunk's incoming state and G_t = sum_{j <= t} log g_j:
     (I + A) U = diag(beta) V - diag(beta e^G) K S_0^T,   A[t, j] = beta_t e^{G_t - G_j} (k_t . k_j) for j < t"""
+
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -36,7 +38,8 @@ def inv_unit_lower(M: mx.array) -> mx.array:
 
 
 def chunked(q, k, v, g, beta, state=None, mask=None, C: int = CHUNK):
-    """In place of mlx_lm's gated_delta_ops: q, k [B, T, Hk, Dk]; v [B, T, Hv, Dv]; g, beta [B, T, Hv]; state [B, Hv, Dv, Dk]."""
+    """In place of mlx_lm's gated_delta_ops: q, k [B, T, Hk, Dk]; v [B, T, Hv, Dv]; g, beta [B, T, Hv]; state [B, Hv,
+    Dv, Dk]."""
     B, T, Hk, Dk = q.shape
     H, Dv = v.shape[-2:]
     if g.ndim != 3 or T < MIN_TOKENS or mask is not None:
@@ -45,10 +48,20 @@ def chunked(q, k, v, g, beta, state=None, mask=None, C: int = CHUNK):
     if H > Hk:
         q, k = mx.repeat(q, H // Hk, -2), mx.repeat(k, H // Hk, -2)
     N = -(-T // C)
-    pad = [(0, 0), (0, N * C - T), (0, 0)]  # padded steps have k = v = beta = 0 and g = 1: they leave the state as it was
-    split = lambda x: mx.pad(x, [*pad, (0, 0)]).astype(f32).transpose(0, 2, 1, 3).reshape(B, H, N, C, -1)  # noqa: E731
+    pad = [
+        (0, 0),
+        (0, N * C - T),
+        (0, 0),
+    ]  # padded steps have k = v = beta = 0 and g = 1: they leave the state as it was
+
+    def split(x):
+        return mx.pad(x, [*pad, (0, 0)]).astype(f32).transpose(0, 2, 1, 3).reshape(B, H, N, C, -1)
+
     q, k, v = split(q), split(k), split(v)
-    lg, bt = (mx.pad(x, pad).transpose(0, 2, 1).reshape(B, H, N, C) for x in (mx.log(mx.maximum(g.astype(f32), 1e-30)), beta.astype(f32)))
+    lg, bt = (
+        mx.pad(x, pad).transpose(0, 2, 1).reshape(B, H, N, C)
+        for x in (mx.log(mx.maximum(g.astype(f32), 1e-30)), beta.astype(f32))
+    )
     G = mx.cumsum(lg, axis=-1)
     within = mx.tril(mx.ones((C, C), dtype=mx.bool_))
     decay = mx.exp(mx.where(within, G[..., :, None] - G[..., None, :], -mx.inf))  # e^{G_t - G_j} for j <= t, else 0

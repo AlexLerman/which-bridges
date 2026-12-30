@@ -1,4 +1,5 @@
 """A pool: every event of a corpus with its token ids and passage. Saved as an npz (ids, off, passage)."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,14 +13,18 @@ class Pool:
 
     def __init__(self, path: Path | str | dict):
         z = path if isinstance(path, dict) else np.load(path)
-        self.ids, self.off, self.passage = np.asarray(z["ids"]), np.asarray(z["off"], np.int64), np.asarray(z["passage"], np.int64)
+        self.ids, self.off, self.passage = (
+            np.asarray(z["ids"]),
+            np.asarray(z["off"], np.int64),
+            np.asarray(z["passage"], np.int64),
+        )
         self.E = len(self.passage)
         if len(self.off) != self.E + 1:
             raise ValueError("off must have one entry more than passage")
         self.avglen = float(np.mean(np.diff(self.off))) if self.E else 0.0
 
     def tokens(self, e: int) -> list[int]:
-        return self.ids[self.off[e]: self.off[e + 1]].tolist()
+        return self.ids[self.off[e] : self.off[e + 1]].tolist()
 
     def length(self, e: int) -> int:
         return int(self.off[e + 1] - self.off[e])
@@ -48,11 +53,18 @@ def passage_pool(pool: Pool) -> tuple[dict, np.ndarray]:
         raise ValueError("passages must be in event order (each passage one contiguous run)")
     first = np.concatenate([[0], np.flatnonzero(np.diff(p)) + 1])
     unit = np.cumsum(np.concatenate([[0], (np.diff(p) > 0).astype(np.int64)]))
-    return {"ids": pool.ids, "off": np.concatenate([pool.off[first], [pool.off[-1]]]), "passage": np.arange(len(first))}, unit
+    return {
+        "ids": pool.ids,
+        "off": np.concatenate([pool.off[first], [pool.off[-1]]]),
+        "passage": np.arange(len(first)),
+    }, unit
 
 
 def map_gold(row: dict, unit: np.ndarray, unit_of_passage) -> dict:
     """A gold row in passage units. A hop with no located answer event (None) stays None: the measures then count the
     hop's supporting passage, which is the passage-level answer anyway."""
-    return {**row, "ev_gold": [None if hop is None else sorted({int(unit[int(e)]) for e in hop}) for hop in row["ev_gold"]],
-            "chain": [int(unit_of_passage(int(c))) for c in row["chain"]]}
+    return {
+        **row,
+        "ev_gold": [None if hop is None else sorted({int(unit[int(e)]) for e in hop}) for hop in row["ev_gold"]],
+        "chain": [int(unit_of_passage(int(c))) for c in row["chain"]],
+    }

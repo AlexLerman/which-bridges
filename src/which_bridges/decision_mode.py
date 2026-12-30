@@ -8,8 +8,8 @@ One pass per pool:
   - readout: RMSNorm + linear on each block's last state at the top adapted layer -> the logit of p(needed).
 The pass runs the first `depth` layers only (16 of 32).
 
-The adapter (LoRA on the attention, Gated DeltaNet and MLP projections of layers first_adapted..depth) acts only inside a
-pass (DecisionMode.on()); with it off, the wrapped projections return exactly the base projection.
+The adapter (LoRA on the attention, Gated DeltaNet and MLP projections of layers first_adapted..depth) acts only inside
+a pass (DecisionMode.on()); with it off, the wrapped projections return exactly the base projection.
 
 bidirectional (the paper's judge): on the full-attention layers, every token of the event region also sees the later
 events' tokens (the Gated DeltaNet layers stay causal: a recurrence has no backward view). The question stays causal.
@@ -17,11 +17,12 @@ events' tokens (the Gated DeltaNet layers stay causal: a recurrence has no backw
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import json
 import math
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -38,9 +39,21 @@ class DecisionConfig:
     alpha: float = 16.0
     n_queries: int = 4
     bidirectional: bool = True  # the event region bidirectional on the full-attention layers
-    prefix_adapter: bool = True  # the prefix through the adapter (and trained through), else the base weights, no gradient
-    targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj", "in_proj_qkv", "in_proj_z", "out_proj",
-                                "gate_proj", "up_proj", "down_proj")
+    prefix_adapter: bool = (
+        True  # the prefix through the adapter (and trained through), else the base weights, no gradient
+    )
+    targets: tuple[str, ...] = (
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "in_proj_qkv",
+        "in_proj_z",
+        "out_proj",
+        "gate_proj",
+        "up_proj",
+        "down_proj",
+    )
 
 
 class _Switch:
@@ -116,12 +129,12 @@ class _KV:
         self.offset += int(keys.shape[2])
         return self.keys, self.values
 
-    def tiled(self, n: int) -> "_KV":
+    def tiled(self, n: int) -> _KV:
         if n == 1:
             return _KV(self.keys, self.values)
         return _KV(mx.repeat(self.keys, n, axis=0), mx.repeat(self.values, n, axis=0))
 
-    def frozen(self) -> "_KV":
+    def frozen(self) -> _KV:
         return _KV(mx.stop_gradient(self.keys), mx.stop_gradient(self.values))
 
 
@@ -142,12 +155,12 @@ class _State:
     def advance(self, n: int) -> None:
         pass
 
-    def tiled(self, n: int) -> "_State":
+    def tiled(self, n: int) -> _State:
         if n == 1:
             return _State(*self.cache)
         return _State(*(None if c is None else mx.repeat(c, n, axis=0) for c in self.cache))
 
-    def frozen(self) -> "_State":
+    def frozen(self) -> _State:
         return _State(*(None if c is None else mx.stop_gradient(c) for c in self.cache))
 
 
@@ -165,8 +178,22 @@ def _supports_shared_prefix(layer: Any) -> bool:
     attn = getattr(layer, "self_attn", None)
     if attn is None or not all(hasattr(layer, a) for a in ("input_layernorm", "post_attention_layernorm", "mlp")):
         return False
-    if not all(hasattr(attn, a) for a in ("q_proj", "k_proj", "v_proj", "o_proj", "q_norm", "k_norm", "rope",
-                                          "num_attention_heads", "num_key_value_heads", "head_dim", "scale")):
+    if not all(
+        hasattr(attn, a)
+        for a in (
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "q_norm",
+            "k_norm",
+            "rope",
+            "num_attention_heads",
+            "num_key_value_heads",
+            "head_dim",
+            "scale",
+        )
+    ):
         return False
     qp = attn.q_proj.base if isinstance(attn.q_proj, DecisionLoRA) else attn.q_proj
     return _dims(qp)[0] == int(attn.num_attention_heads) * int(attn.head_dim) * 2
@@ -182,8 +209,8 @@ def _shared_prefix_mask(n: int, L: int, T: int) -> mx.array:
 
 
 def _shared_prefix_fa_layer(layer: Any, x: mx.array, kv: _KV, fa_mask: mx.array) -> mx.array:
-    """Runs a Qwen3.5 full-attention DecoderLayer over n independent blocks [n, L, D] sharing one prefix _KV [1, Hkv, T, head_dim]
-    without tiling or copying the prefix keys / values."""
+    """Runs a Qwen3.5 full-attention DecoderLayer over n independent blocks [n, L, D] sharing one prefix _KV [1, Hkv, T,
+    head_dim] without tiling or copying the prefix keys / values."""
     attn = layer.self_attn
     n, L, _ = x.shape
     hq, hkv, hd = int(attn.num_attention_heads), int(attn.num_key_value_heads), int(attn.head_dim)
@@ -205,24 +232,29 @@ def _shared_prefix_fa_layer(layer: Any, x: mx.array, kv: _KV, fa_mask: mx.array)
     return h + layer.mlp(layer.post_attention_layernorm(h))
 
 
-# A long prefix with an explicit [T, T] mask (the bidirectional event region) runs its full-attention layers PREFIX_Q_BLOCK
-# query rows at a time. The fused attention builds the whole score matrix for an array mask, heads x T x T floats: > 12 GB
-# at T ~ 14k, which whole-passage pools reach. Each row's softmax still runs over every key, so the result is the same;
-# prefixes up to PREFIX_SPLIT_MIN tokens (events: ~3k) run the layer as it is.
+# A long prefix with an explicit [T, T] mask (the bidirectional event region) runs its full-attention layers
+# PREFIX_Q_BLOCK query rows at a time. The fused attention builds the whole score matrix for an array mask, heads x T x
+# T floats: > 12 GB at T ~ 14k, which whole-passage pools reach. Each row's softmax still runs over every key, so the
+# result is the same; prefixes up to PREFIX_SPLIT_MIN tokens (events: ~3k) run the layer as it is.
 PREFIX_Q_BLOCK = 256
 PREFIX_SPLIT_MIN = 4096
 
 
 def _split_prefix(layer: Any, fa_mask: Any, T: int) -> bool:
-    return (not layer.is_linear and isinstance(fa_mask, mx.array) and T > PREFIX_SPLIT_MIN
-            and _supports_shared_prefix(layer))
+    return (
+        not layer.is_linear
+        and isinstance(fa_mask, mx.array)
+        and T > PREFIX_SPLIT_MIN
+        and _supports_shared_prefix(layer)
+    )
 
 
-def _prefix_fa_layer_split(layer: Any, x: mx.array, kv: _KV, fa_mask: mx.array, block: int = 0,
-                           eval_blocks: bool = False) -> mx.array:
-    """A Qwen3.5 full-attention DecoderLayer over a prefix [1, T, D] with a [T, T] boolean mask, as layer(x, fa_mask, kv)
-    (fills kv the same way) but with the attention taken `block` query rows at a time: score matrix heads x block x T
-    instead of heads x T x T."""
+def _prefix_fa_layer_split(
+    layer: Any, x: mx.array, kv: _KV, fa_mask: mx.array, block: int = 0, eval_blocks: bool = False
+) -> mx.array:
+    """A Qwen3.5 full-attention DecoderLayer over a prefix [1, T, D] with a [T, T] boolean mask, as layer(x, fa_mask,
+    kv) (fills kv the same way) but with the attention taken `block` query rows at a time: score matrix heads x block x
+    T instead of heads x T x T."""
     attn = layer.self_attn
     B, T, _ = x.shape
     block = block or PREFIX_Q_BLOCK
@@ -240,8 +272,9 @@ def _prefix_fa_layer_split(layer: Any, x: mx.array, kv: _KV, fa_mask: mx.array, 
         mx.eval(queries, keys, values, gate)
     outs = []
     for i in range(0, T, block):
-        o = mx.fast.scaled_dot_product_attention(queries[:, :, i: i + block], keys, values, scale=attn.scale,
-                                                 mask=fa_mask[i: i + block])
+        o = mx.fast.scaled_dot_product_attention(
+            queries[:, :, i : i + block], keys, values, scale=attn.scale, mask=fa_mask[i : i + block]
+        )
         if eval_blocks:
             mx.eval(o)
         outs.append(o)
@@ -252,8 +285,8 @@ def _prefix_fa_layer_split(layer: Any, x: mx.array, kv: _KV, fa_mask: mx.array, 
 
 
 def _prefix_layer(layer: Any, h: mx.array, fa_mask: Any, c: Any, settle: bool = False) -> mx.array:
-    """One prefix layer: layer(h, mask, cache), or the split attention for a long prefix with an array mask (settle: each
-    block evaluated as it is made; inference only)."""
+    """One prefix layer: layer(h, mask, cache), or the split attention for a long prefix with an array mask (settle:
+    each block evaluated as it is made; inference only)."""
     if _split_prefix(layer, fa_mask, int(h.shape[1])):
         return _prefix_fa_layer_split(layer, h, c, fa_mask, eval_blocks=settle)
     return layer(h, mask=None if layer.is_linear else fa_mask, cache=c)
@@ -261,8 +294,8 @@ def _prefix_layer(layer: Any, h: mx.array, fa_mask: Any, c: Any, settle: bool = 
 
 def _settle(h: mx.array, c: Any) -> None:
     """Inference prefix (eval_layers): materializes one layer's output and cache before the next layer is built, so only
-    one layer's temporaries are alive, and gives a DeltaNet cache's conv state its own buffer (as a view it would keep the
-    layer's whole input alive). Values are unchanged."""
+    one layer's temporaries are alive, and gives a DeltaNet cache's conv state its own buffer (as a view it would keep
+    the layer's whole input alive). Values are unchanged."""
     if isinstance(c, _State) and c.cache[0] is not None:
         c.cache[0] = c.cache[0] * 1  # a new buffer of 3 rows (a view is never donated)
     arrs = [h]
@@ -310,7 +343,7 @@ class DecisionMode(nn.Module):
         self.loras: list[DecisionLoRA] = []
         self._layer_loras = _Hold([])  # per-layer lists of DecisionLoRA (for gradient checkpointing)
 
-    def prepare_inference(self, dtype: mx.Dtype | None = None) -> "DecisionMode":
+    def prepare_inference(self, dtype: mx.Dtype | None = None) -> DecisionMode:
         """Pre-casts LoRA weights (with scale folded into B) and query vectors to the backbone's activation dtype.
         Leaves trainable parameters untouched so save() and training stay unaffected."""
         dt = dtype or self.backbone.embed_tokens(mx.array([0])).dtype
@@ -339,7 +372,7 @@ class DecisionMode(nn.Module):
 
     # --- adapter ---------------------------------------------------------------------------------------------------
 
-    def attach(self) -> "DecisionMode":
+    def attach(self) -> DecisionMode:
         if self._orig.m:
             return self
         cfg = self._cfg
@@ -381,12 +414,14 @@ class DecisionMode(nn.Module):
         def __exit__(self, *exc):
             self.sw.on = self.prev
 
-    def on(self) -> "_On":
+    def on(self) -> _On:
         return DecisionMode._On(self._switch)
 
     # --- the pass --------------------------------------------------------------------------------------------------
 
-    def _checkpoint_prefix_layer(self, layer: Any, loras: list[DecisionLoRA], h: mx.array, fa_mask: Any) -> tuple[mx.array, Any]:
+    def _checkpoint_prefix_layer(
+        self, layer: Any, loras: list[DecisionLoRA], h: mx.array, fa_mask: Any
+    ) -> tuple[mx.array, Any]:
         """Runs one prefix layer under mx.checkpoint with all layer LoRA weights passed as explicit positional inputs
         so MLX propagates exact gradients into lora_a/lora_b while freeing intermediate activations during forward."""
         flat = [p for lo in loras for p in (lo.lora_a, lo.lora_b)]
@@ -432,11 +467,17 @@ class DecisionMode(nn.Module):
 
         return mx.checkpoint(_step)(x, *flat, *c_arrs)
 
-    def prefix(self, ids: Sequence[int], event_region: tuple[int, int] | None = None,
-               checkpoint: bool = False, eval_layers: bool = False) -> list:
+    def prefix(
+        self,
+        ids: Sequence[int],
+        event_region: tuple[int, int] | None = None,
+        checkpoint: bool = False,
+        eval_layers: bool = False,
+    ) -> list:
         """Runs the prefix through the first `depth` layers; returns the per-layer caches (and the last hidden state).
         checkpoint=True: gradient-checkpoints each adapted layer (training through the prefix in 12 GB).
-        eval_layers=True (inference only: no gradient may pass): each layer is materialized before the next (_settle)."""
+        eval_layers=True (inference only: no gradient may pass): each layer is materialized before the next
+        (_settle)."""
         bb = self.backbone
         h = bb.embed_tokens(mx.array([int(t) for t in ids])[None])
         T = h.shape[1]
@@ -469,10 +510,12 @@ class DecisionMode(nn.Module):
                 caches.append(c)
         return caches
 
-    def blocks(self, caches: list, blocks: Sequence[Sequence[int]], shared_prefix: bool = False,
-               checkpoint: bool = False) -> mx.array:
+    def blocks(
+        self, caches: list, blocks: Sequence[Sequence[int]], shared_prefix: bool = False, checkpoint: bool = False
+    ) -> mx.array:
         """Logits of p(needed), one per block, each block continuing from its own copy of the prefix cache.
-        shared_prefix=True: the full-attention layers read one prefix instead of n copies (same logits up to rounding)."""
+        shared_prefix=True: the full-attention layers read one prefix instead of n copies (same logits up to
+        rounding)."""
         bb = self.backbone
         n, q = len(blocks), self._cfg.n_queries
         lens = [len(b) for b in blocks]
@@ -486,7 +529,13 @@ class DecisionMode(nn.Module):
         fa_mask = None
         if shared_prefix and n > 1 and not checkpoint:
             for layer, c in zip(self.layers(), caches):
-                if not layer.is_linear and isinstance(c, _KV) and c.keys is not None and c.offset > 0 and _supports_shared_prefix(layer):
+                if (
+                    not layer.is_linear
+                    and isinstance(c, _KV)
+                    and c.keys is not None
+                    and c.offset > 0
+                    and _supports_shared_prefix(layer)
+                ):
                     fa_mask = _shared_prefix_mask(n, L, c.offset)
                     break
         # right padding only: causal attention and the recurrences never let a real position see a pad
@@ -495,22 +544,36 @@ class DecisionMode(nn.Module):
             if checkpoint and self._switch.on:
                 loras = layer_loras[idx] if idx < len(layer_loras) else []
                 x = self._checkpoint_block_layer(layer, loras, x, c, n)
-            elif (fa_mask is not None and not layer.is_linear and isinstance(c, _KV)
-                    and c.keys is not None and c.offset > 0 and _supports_shared_prefix(layer)):
+            elif (
+                fa_mask is not None
+                and not layer.is_linear
+                and isinstance(c, _KV)
+                and c.keys is not None
+                and c.offset > 0
+                and _supports_shared_prefix(layer)
+            ):
                 x = _shared_prefix_fa_layer(layer, x, c, fa_mask)
             else:
                 x = layer(x, mask=None if layer.is_linear else "causal", cache=c.tiled(n))
         h = mx.take_along_axis(x, last[:, None, None], axis=1)[:, 0]
         return self.readout(self.norm(h.astype(mx.float32)))[:, 0]
 
-    def __call__(self, lead: Sequence[int], events: Sequence[Sequence[int]], sep: Sequence[int],
-                 question: Sequence[int], subset: Sequence[int] | None = None, chunk: int | None = None,
-                 eval_chunks: bool = False, checkpoint_prefix: bool = False,
-                 checkpoint_blocks: bool = False) -> mx.array:
-        """Logits, one per event (or per event of `subset`, in its order). The blocks always run through the adapter; the
-        prefix too with config.prefix_adapter, else on the base weights with no gradient. chunk: blocks per batch (memory;
-        the results do not depend on it). eval_chunks: materialize the prefix caches once and each chunk's logits as it
-        finishes (inference only; keeps peak memory low)."""
+    def __call__(
+        self,
+        lead: Sequence[int],
+        events: Sequence[Sequence[int]],
+        sep: Sequence[int],
+        question: Sequence[int],
+        subset: Sequence[int] | None = None,
+        chunk: int | None = None,
+        eval_chunks: bool = False,
+        checkpoint_prefix: bool = False,
+        checkpoint_blocks: bool = False,
+    ) -> mx.array:
+        """Logits, one per event (or per event of `subset`, in its order). The blocks always run through the adapter;
+        the prefix too with config.prefix_adapter, else on the base weights with no gradient. chunk: blocks per batch
+        (memory; the results do not depend on it). eval_chunks: materialize the prefix caches once and each chunk's
+        logits as it finishes (inference only; keeps peak memory low)."""
         ids = [int(t) for t in lead]
         a = len(ids)
         for ev in events:
@@ -519,8 +582,9 @@ class DecisionMode(nn.Module):
         ids += [int(t) for t in question]
         if self._cfg.prefix_adapter:
             with self.on():
-                caches = self.prefix(ids, (a, b), checkpoint=checkpoint_prefix,
-                                     eval_layers=eval_chunks and not checkpoint_prefix)
+                caches = self.prefix(
+                    ids, (a, b), checkpoint=checkpoint_prefix, eval_layers=eval_chunks and not checkpoint_prefix
+                )
         else:
             caches = [c.frozen() for c in self.prefix(ids, (a, b), eval_layers=eval_chunks)]
         sel = list(range(len(events))) if subset is None else [int(i) for i in subset]
@@ -535,8 +599,7 @@ class DecisionMode(nn.Module):
         outs = []
         with self.on():
             for i in range(0, len(by_len), step):
-                out = self.blocks(caches, [events[sel[j]] for j in by_len[i: i + step]],
-                                  checkpoint=checkpoint_blocks)
+                out = self.blocks(caches, [events[sel[j]] for j in by_len[i : i + step]], checkpoint=checkpoint_blocks)
                 if eval_chunks:
                     mx.eval(out)
                 outs.append(out)
@@ -555,8 +618,9 @@ class DecisionMode(nn.Module):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         mx.save_safetensors(str(path), self.trainable())
-        path.with_suffix(".json").write_text(json.dumps({"format": FORMAT, "config": asdict(self._cfg), **(meta or {})},
-                                                        indent=1))
+        path.with_suffix(".json").write_text(
+            json.dumps({"format": FORMAT, "config": asdict(self._cfg), **(meta or {})}, indent=1)
+        )
         return path
 
     @staticmethod
@@ -565,7 +629,7 @@ class DecisionMode(nn.Module):
         return DecisionConfig(**{**cfg, "targets": tuple(cfg["targets"])})
 
     @classmethod
-    def load(cls, backbone: Any, path: Path | str) -> "DecisionMode":
+    def load(cls, backbone: Any, path: Path | str) -> DecisionMode:
         """The adapter at `path` (.safetensors, its config in the .json beside it), attached to the backbone."""
         dm = cls(backbone, cls.read_config(path)).attach()
         dm.load_weights(list(mx.load(str(path)).items()))

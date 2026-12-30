@@ -1,5 +1,6 @@
-"""Qwen3-Embedding-0.6B (the head's embedder features, hybrid round 0, the RAG baseline) and Qwen3-Reranker-0.6B (the RAG
-baseline), in MLX."""
+"""Qwen3-Embedding-0.6B (the head's embedder features, hybrid round 0, the RAG baseline) and Qwen3-Reranker-0.6B (the
+RAG baseline), in MLX."""
+
 from __future__ import annotations
 
 import json
@@ -29,8 +30,8 @@ class Embedder:
 
     def embed(self, texts: list[str], query: bool = False) -> np.ndarray:
         """Last-token embeddings, normalized. Texts run in batches of similar length, right-padded: attention is
-        causal, so each text's last real token never sees the padding after it. query=True: with the question instruction, in
-        Qwen3-Embedding's format."""
+        causal, so each text's last real token never sees the padding after it. query=True: with the question
+        instruction, in Qwen3-Embedding's format."""
         prefix = QUERY_INSTRUCTION if query else ""
         seqs = [self.tokenizer.encode(prefix + t + "<|endoftext|>", add_special_tokens=False) for t in texts]
         out = np.zeros((len(seqs), 0), dtype=np.float32)
@@ -51,8 +52,10 @@ class Reranker:
     """Qwen3-Reranker in MLX: P("yes") that a passage meets the query, from the yes/no logits after its template.
     Passages are scored in right-padded batches (causal attention never reads the padding)."""
 
-    PREFIX = ('<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the Instruct '
-              'provided. Note that the answer can only be "yes" or "no".<|im_end|>\n<|im_start|>user\n')
+    PREFIX = (
+        "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the Instruct "
+        'provided. Note that the answer can only be "yes" or "no".<|im_end|>\n<|im_start|>user\n'
+    )
     SUFFIX = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
     INSTRUCTION = "Given a question about a conversation, retrieve the passage that answers it"
 
@@ -73,8 +76,13 @@ class Reranker:
         self.batch = batch
 
     def scores(self, query: str, passages: list[str]) -> np.ndarray:
-        seqs = [self.tokenizer.encode(f"{self.PREFIX}<Instruct>: {self.INSTRUCTION}\n<Query>: {query}\n<Document>: {p}{self.SUFFIX}",
-                                      add_special_tokens=False) for p in passages]
+        seqs = [
+            self.tokenizer.encode(
+                f"{self.PREFIX}<Instruct>: {self.INSTRUCTION}\n<Query>: {query}\n<Document>: {p}{self.SUFFIX}",
+                add_special_tokens=False,
+            )
+            for p in passages
+        ]
         out = []
         for b in range(0, len(seqs), self.batch):
             part = seqs[b : b + self.batch]
@@ -82,7 +90,11 @@ class Reranker:
             # the vocabulary head on each passage's last position only
             h = self.model.model(mx.array([x + [0] * (width - len(x)) for x in part]))
             h = mx.stack([h[i, len(x) - 1] for i, x in enumerate(part)])
-            last = self.model.model.embed_tokens.as_linear(h) if self.model.args.tie_word_embeddings else self.model.lm_head(h)
+            last = (
+                self.model.model.embed_tokens.as_linear(h)
+                if self.model.args.tie_word_embeddings
+                else self.model.lm_head(h)
+            )
             yes_no = mx.stack([last[:, self.yes], last[:, self.no]], axis=-1).astype(mx.float32)
             out.append(np.array(mx.softmax(yes_no, axis=-1)[:, 0]))
         mx.clear_cache()

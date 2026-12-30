@@ -2,6 +2,7 @@ __pycache__/
 *.egg-info/
 .venv/
 .pytest_cache/
+.ruff_cache/
 .DS_Store
 # downloaded or rebuilt: see README, "Large files"
 /models/

@@ -1,13 +1,27 @@
 """Relative dates resolved where they are said, for the RAG baseline on LoCoMo: "last weekend I went hiking", said on
 20 July 2023, becomes "last weekend, 15-16 July 2023, I went hiking". English rules for the expressions common there;
 vague ones ("recently") get the date they were said. The loop's own events keep the original wording."""
+
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
 import re
+from datetime import date, datetime, timedelta
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+NUMBERS = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
 _DAY = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thur?s?|fri|sat|sun"
 _NUM = r"\d+|" + "|".join(NUMBERS)
 _UNIT = "days?|weeks?|months?|years?"
@@ -61,33 +75,39 @@ def _shift(d: date, number: str, unit: str, sign: int) -> str:
 
 
 # (pattern, (said on, match) -> the date). Earlier rules win where matches overlap.
-RULES = [(re.compile(rf"\b{p}\b", re.IGNORECASE), f) for p, f in (
-    (r"yesterday", lambda d, m: fmt(d - timedelta(days=1))),
-    (r"last night", lambda d, m: fmt(d - timedelta(days=1))),
-    (r"(?:today|tonight|this morning|this afternoon|this evening)", lambda d, m: fmt(d)),
-    (r"tomorrow", lambda d, m: fmt(d + timedelta(days=1))),
-    (r"(?:last|past) weekend", lambda d, m: _weekend(d, -1)),
-    (r"over the weekend", lambda d, m: _weekend(d, -1) if d.weekday() < 5 else _this_weekend(d)),
-    (r"this weekend", lambda d, m: _this_weekend(d)),
-    (r"next weekend", lambda d, m: _weekend(d, 1)),
-    (r"(?:last|past) week", lambda d, m: _week(d, -1)),
-    (r"(?:this|earlier this) week", lambda d, m: _week(d, 0)),
-    (r"next week", lambda d, m: _week(d, 1)),
-    (r"(?:last|past) month", lambda d, m: _month(d, -1)),
-    (r"(?:this|earlier this) month", lambda d, m: _month(d, 0)),
-    (r"next month", lambda d, m: _month(d, 1)),
-    (r"(?:last|past) year", lambda d, m: str(d.year - 1)),
-    (r"(?:this|earlier this) year", lambda d, m: str(d.year)),
-    (r"next year", lambda d, m: str(d.year + 1)),
-    (r"last summer", lambda d, m: f"summer {d.year if d.month > 8 else d.year - 1}"),
-    (rf"last ({_DAY})", lambda d, m: _weekday(d, m.group(1), -1)),
-    (rf"next ({_DAY})", lambda d, m: _weekday(d, m.group(1), 1)),
-    (rf"({_NUM}) ({_UNIT}) ago", lambda d, m: _shift(d, m.group(1), m.group(2), -1)),
-    (rf"in ({_NUM}) ({_UNIT})", lambda d, m: _shift(d, m.group(1), m.group(2), 1)),
-    (rf"({_NUM}) ({_UNIT}) from now", lambda d, m: _shift(d, m.group(1), m.group(2), 1)),
-    (r"(?:a few|a couple of|couple of|few|several) (?:days|weeks|months|years) ago", lambda d, m: f"as of {fmt(d)}"),
-    (r"(?:recently|lately|the other day)", lambda d, m: f"as of {fmt(d)}"),
-)]
+RULES = [
+    (re.compile(rf"\b{p}\b", re.IGNORECASE), f)
+    for p, f in (
+        (r"yesterday", lambda d, m: fmt(d - timedelta(days=1))),
+        (r"last night", lambda d, m: fmt(d - timedelta(days=1))),
+        (r"(?:today|tonight|this morning|this afternoon|this evening)", lambda d, m: fmt(d)),
+        (r"tomorrow", lambda d, m: fmt(d + timedelta(days=1))),
+        (r"(?:last|past) weekend", lambda d, m: _weekend(d, -1)),
+        (r"over the weekend", lambda d, m: _weekend(d, -1) if d.weekday() < 5 else _this_weekend(d)),
+        (r"this weekend", lambda d, m: _this_weekend(d)),
+        (r"next weekend", lambda d, m: _weekend(d, 1)),
+        (r"(?:last|past) week", lambda d, m: _week(d, -1)),
+        (r"(?:this|earlier this) week", lambda d, m: _week(d, 0)),
+        (r"next week", lambda d, m: _week(d, 1)),
+        (r"(?:last|past) month", lambda d, m: _month(d, -1)),
+        (r"(?:this|earlier this) month", lambda d, m: _month(d, 0)),
+        (r"next month", lambda d, m: _month(d, 1)),
+        (r"(?:last|past) year", lambda d, m: str(d.year - 1)),
+        (r"(?:this|earlier this) year", lambda d, m: str(d.year)),
+        (r"next year", lambda d, m: str(d.year + 1)),
+        (r"last summer", lambda d, m: f"summer {d.year if d.month > 8 else d.year - 1}"),
+        (rf"last ({_DAY})", lambda d, m: _weekday(d, m.group(1), -1)),
+        (rf"next ({_DAY})", lambda d, m: _weekday(d, m.group(1), 1)),
+        (rf"({_NUM}) ({_UNIT}) ago", lambda d, m: _shift(d, m.group(1), m.group(2), -1)),
+        (rf"in ({_NUM}) ({_UNIT})", lambda d, m: _shift(d, m.group(1), m.group(2), 1)),
+        (rf"({_NUM}) ({_UNIT}) from now", lambda d, m: _shift(d, m.group(1), m.group(2), 1)),
+        (
+            r"(?:a few|a couple of|couple of|few|several) (?:days|weeks|months|years) ago",
+            lambda d, m: f"as of {fmt(d)}",
+        ),
+        (r"(?:recently|lately|the other day)", lambda d, m: f"as of {fmt(d)}"),
+    )
+]
 _FIGURATIVE = re.compile(r"\blike (?:it was |it's |just |only )?$", re.IGNORECASE)  # "feels like just yesterday"
 
 
@@ -100,7 +120,9 @@ def resolve(text: str, said_on: date) -> str:
     spans: list[tuple[int, int, str]] = []
     for pattern, rule in RULES:
         for m in pattern.finditer(text):
-            if not any(m.start() < e and s < m.end() for s, e, _ in spans) and not _FIGURATIVE.search(text[: m.start()]):
+            if not any(m.start() < e and s < m.end() for s, e, _ in spans) and not _FIGURATIVE.search(
+                text[: m.start()]
+            ):
                 spans.append((m.start(), m.end(), rule(said_on, m)))
     for _, end, note in sorted(spans, reverse=True):
         rest = text[end:]
