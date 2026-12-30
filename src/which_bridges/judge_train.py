@@ -203,6 +203,8 @@ def train(dm, tok, tr: list[dict], va: list[dict], va2: list[dict], held: list[d
                     dm.save(weights, {"step": step, "trained_on": len(tr)})
                     stamp(f"saved (step {step}, validation Brier {v:.5f})")
             mx.clear_cache()
+    if best_step < 0:
+        raise SystemExit("no checkpoint: the validation score was never a number (no validation reads, or training diverged)")
     dm.load_weights(list(mx.load(str(weights)).items()))
     if held:
         m = evaluate(held, {r["id"]: predict(dm, encode, r, a.blocks) for r in held})

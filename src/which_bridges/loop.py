@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-from .data import read_rows
+from .data import file_id, read_rows, resume_rows
 from .features import FEATURES, LAYOUTS, TextFeatures, candidate_features, shuffled_place
 from .head import BridgeHead, FusionHead, head_pick, load_head
 from .pool import Pool
@@ -194,6 +194,15 @@ def replay_judge(path: Path):
     return judge_for
 
 
+def run_settings(a: argparse.Namespace, cfg: LoopConfig) -> dict:
+    """What decides a run's results; files count by their content, not their path."""
+    judge = a.hosted_judge or (f"replay {file_id(a.judge_from)}" if a.judge_from else file_id(a.judge))
+    head = a.head if a.head is None or a.head.startswith("fusion:") else file_id(a.head)
+    return {"pool": file_id(a.pool), "model": a.model.name, "judge": judge, "head": head, "round0": a.round0,
+            "round0_top": a.round0_top, "shuffle_passages": a.shuffle_passages, **asdict(cfg),
+            "dump_position": a.position if a.dump_candidates else None}
+
+
 def main(a: argparse.Namespace) -> None:
     from transformers import AutoTokenizer
 
@@ -227,11 +236,7 @@ def main(a: argparse.Namespace) -> None:
     if len(every) and "val" in every[0] and not a.only_ids:
         raise SystemExit("the training questions: give --only-ids data/musique_train_ids.json (the 145 the judge was not trained on)")
     qs = select_questions(every, a.only_ids, a.max_questions, a.any_hop_mix)
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    before = read_rows(a.out) if a.out.exists() else []
-    if any(r.get("shuffle_passages") != a.shuffle_passages for r in before):
-        raise SystemExit(f"{a.out} was judged in another order of the passages")
-    done = {r["id"] for r in before}
+    done = {r["id"] for r in resume_rows(a.out, run_settings(a, cfg))}
     todo = [q for q in qs if q["id"] not in done]
     if a.dump_candidates:
         a.dump_candidates.mkdir(parents=True, exist_ok=True)

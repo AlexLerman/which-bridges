@@ -158,8 +158,8 @@ def main_compare(a: argparse.Namespace) -> None:
 
 
 def add_order_arguments(ap: argparse.ArgumentParser) -> None:
-    for n, text in (("head", "the head, file order"), ("base", "SAG2's loop, file order"), ("shuffled-head", "the head, passages shuffled"),
-                    ("shuffled-base", "SAG2's loop, passages shuffled")):
+    for n, text in (("head", "the head, file order"), ("base", "our SAG2 loop, file order"), ("shuffled-head", "the head, passages shuffled"),
+                    ("shuffled-base", "our SAG2 loop, passages shuffled")):
         ap.add_argument(f"--{n}", type=Path, required=True, help=text + ": loop.jsonl, or a results/*.json.gz")
     ap.add_argument("--pool", type=Path, help="the pool.npz of the loop.jsonl files")
 
@@ -181,7 +181,7 @@ def main_order(a: argparse.Namespace) -> None:
 
 
 def add_share_arguments(ap: argparse.ArgumentParser) -> None:
-    for n, text in (("base", "SAG2's loop"), ("head", "+ the head"), ("fusion", "+ an untrained fusion")):
+    for n, text in (("base", "our SAG2 loop"), ("head", "+ the head"), ("fusion", "+ an untrained fusion")):
         ap.add_argument(f"--{n}", type=Path, required=True, help=text + ": loop.jsonl, or a results/*.json.gz")
     ap.add_argument("--pool", type=Path, help="the pool.npz of the loop.jsonl files")
 

@@ -228,6 +228,36 @@ def read_rows(path: Path) -> list[dict]:
     return [json.loads(x) for x in text.split("\n") if x.strip()]
 
 
+def drop_partial_line(path: Path) -> None:
+    """Cuts off a last line without its newline: what a run stopped in the middle of a write leaves behind."""
+    raw = path.read_bytes()
+    if raw and not raw.endswith(b"\n"):
+        path.write_bytes(raw[: raw.rfind(b"\n") + 1])
+
+
+def resume_rows(path: Path, settings: dict) -> list[dict]:
+    """The rows an earlier run left in `path`, to resume from. The run's settings are kept beside it (<path>.settings.json):
+    a file made with other settings stops here, so one file never mixes two systems."""
+    path, kept = Path(path), Path(f"{path}.settings.json")
+    settings = json.loads(json.dumps(settings))  # as they come back from the file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        drop_partial_line(path)
+    rows = read_rows(path) if path.exists() else []
+    if rows:
+        before = json.loads(kept.read_text()) if kept.exists() else {}
+        changed = sorted(k for k in {*before, *settings} if before.get(k) != settings.get(k))
+        if changed:
+            raise SystemExit(f"{path} was made with other settings ({', '.join(changed)}): give another --out, or remove it")
+    kept.write_text(json.dumps(settings, indent=1) + "\n")
+    return rows
+
+
+def file_id(path: Path | str) -> str:
+    """A short checksum of a file's content."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+
+
 def fingerprint(pool: Pool, rows: list[dict]) -> dict:
     """What data/pools.json records for a pool, so a rebuilt one can be compared with the paper's."""
     h = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731

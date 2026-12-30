@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "which-bridges"
-version = "0.0.0.dev0"
+version = "1.0.0"
 description = "Code for \"Which Bridges to Follow?\": better candidate selection for judged multi-hop retrieval with a local 4B judge"
 readme = "README.md"
 requires-python = ">=3.11"

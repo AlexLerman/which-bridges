@@ -1,21 +1,29 @@
 # Which Bridges to Follow?
 
-Code for the paper *Which Bridges to Follow? Better Candidate Selection Fixes the Weak Step in Judged Multi-Hop Retrieval* (Alex Lerman).
+Code and results for the paper *Which Bridges to Follow? Better Candidate Selection Fixes the Weak Step in Judged Multi-Hop Retrieval*
+(Alex Lerman, 2026).
 
-In judged multi-hop retrieval, a small language model reads candidate passages, keeps the relevant ones and expands from their words to new
-candidates. The weak step is choosing which of the new candidates the judge gets to read. This repository replaces that step of
-[SAG2](https://arxiv.org/abs/2610.22588)'s loop: every candidate is ranked by several signals, either by a **logistic head of 56 weights** or,
-with no training, by a **rank fusion of six signals**. The whole loop runs on a laptop with a local 4B judge.
+A multi-hop question often needs evidence that the question does not name. [SAG2](https://arxiv.org/abs/2610.22588) finds that evidence in a
+loop: a small decision model, the *judge*, keeps the relevant passages, and their words lead to new candidates. We find that the loop loses most of
+its evidence in one step, where it chooses which candidates the judge gets to read. This repository replaces that step: it ranks every candidate
+by several signals, with a **logistic head of 56 weights** trained on 145 questions, or with an **untrained fusion of six signals**. Everything
+runs on a laptop, with a local 4B judge.
 
-Share of questions whose answer events for every hop fit in 600 tokens, after two rounds (1,000 questions a set):
+![Each round, the best judged events lead to candidates through their words; the head picks which of them the judge reads](assets/overview.png)
+
+## Results
+
+Share of questions (%) with the evidence for every hop within 600 tokens, after two rounds, on 1,000 questions a set:
 
 | | MuSiQue | 2WikiMultiHopQA | HotpotQA |
 | --- | --- | --- | --- |
-| SAG2's loop, local judge | 58.0 | 79.3 | 92.9 |
-| + head + fixes | **73.7** | **94.9** | **98.4** |
+| Our SAG2 loop, local judge | 58.0 | 79.3 | 92.9 |
+| + head + fixes (the full system) | **73.7** | **94.9** | **98.4** |
 | difference (paired 95% interval) | +15.7 [13.1, 18.2] | +15.6 [13.2, 18.0] | +5.5 [4.1, 7.0] |
 
-Most of the gain is the selection's, and most of that needs no training (same measure, without the two small fixes):
+"Our SAG2 loop" is our own implementation of SAG2's method, not its authors' code. Both rows use the same judge and the same first search.
+
+Most of the gain comes from the selection, and most of that needs no training (same measure, without our two small fixes):
 
 | in the place of SAG2's expansion | MuSiQue | 2WikiMultiHopQA |
 | --- | --- | --- |
@@ -28,24 +36,29 @@ The six signals are word activation, BM25, the cosine with the question and with
 score of the best seed. The last two were chosen on training questions.
 
 On LoCoMo, long conversations it was never trained or tuned on, the full system finds all the evidence turns within 600 tokens for 56.0% of the
-multi-hop questions, against 30.9% for SAG2's loop and 24.5% for hybrid RAG with a reranker.
+multi-hop questions, against 30.9% for our SAG2 loop and 24.5% for hybrid RAG with a reranker.
 
 > **Note: the order of the corpus.** The benchmarks' pools store each question's passages side by side, and the 4B judge reads its events in that
-> order. With the passages of 300 MuSiQue questions shuffled, SAG2's loop loses 3.7 points [1.0, 6.3], while the head's gain over it holds: +18.3
+> order. With the passages of 300 MuSiQue questions shuffled, our SAG2 loop loses 3.7 points [1.0, 6.3], while the head's gain over it holds: +18.3
 > against +15.7. On 2WikiMultiHopQA the gain falls from +16.7 to +12.3; on HotpotQA it stays at +6.7. See [The order of the corpus](#the-order-of-the-corpus).
 
-## Setup
+## Quick start
 
-Python 3.11 or newer, on a Mac with Apple silicon (or Linux with MLX's CUDA build; this repository has only been run on a Mac).
+The paper's tables come out of the saved per-question results in under a minute, with no model, no GPU and no download beyond the packages:
 
 ```bash
-python -m venv .venv && . .venv/bin/activate
+git clone https://github.com/AlexLerman/which-bridges && cd which-bridges
+python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[test]" -c constraints.txt   # without -c: the newest versions
-python -m pytest -q          # CPU, tiny random models, about a minute, no download
-bash scripts/saved_tables.sh # the paper's tables from the saved per-question results: no model, no GPU
+bash scripts/saved_tables.sh main             # or no name: every table
+python -m pytest -q                           # CPU, tiny random models, about half a minute
 ```
 
-For the runs, download the models and build the pools:
+It needs Python 3.11 or newer, on a Mac with Apple silicon (or Linux with MLX's CUDA build; this repository has only been run on a Mac).
+
+## Setup for the full runs
+
+Download the models and build the pools:
 
 ```bash
 hf download mlx-community/Qwen3.5-4B-MLX-4bit --local-dir models/Qwen3.5-4B-MLX-4bit
@@ -62,10 +75,17 @@ labels differ from the paper's (`data/pools.json`).
 
 | File | Size | How to get it |
 | --- | --- | --- |
-| Judge adapter, `models/judge/decision.safetensors` + `decision.json` | 47 MB | *download link to come with the release*; sha256 `37c6894d461dca78bb14e16e278e73da2ee7c84c1cffe8bf3b32d79c8f3394d1` |
+| Judge adapter, `models/judge/decision.safetensors` + `decision.json` | 47 MB | [release v1.0](https://github.com/AlexLerman/which-bridges/releases/tag/v1.0), command below; non-commercial use only ([NOTICE.md](NOTICE.md)); sha256 `37c6894d461dca78bb14e16e278e73da2ee7c84c1cffe8bf3b32d79c8f3394d1` |
 | Qwen3.5-4B, MLX 4-bit | 2.9 GB | above |
 | Qwen3-Embedding-0.6B, Qwen3-Reranker-0.6B | 1.1 GB each | above |
 | Event embeddings, `pools/*/embeddings*` | 17-72 MB a pool | made on first use |
+
+```bash
+mkdir -p models/judge
+for f in decision.safetensors decision.json; do
+  curl -L -o models/judge/$f https://github.com/AlexLerman/which-bridges/releases/download/v1.0/$f
+done
+```
 
 The adapter cannot be rebuilt exactly from this repository: `judge-train` is the paper's training code, but of its reads only the MuSiQue
 part is here (`data/judge_reads_musique.jsonl.gz`, 1,000 questions). The rest hold text of other datasets.
@@ -73,7 +93,7 @@ part is here (`data/judge_reads_musique.jsonl.gz`, 1,000 questions). The rest ho
 ## Reproduce
 
 `scripts/saved_tables.sh NAME` prints a table from the saved results; `scripts/reproduce.sh STEP` runs it again from the data. Every step resumes
-where it stopped. Run one GPU job at a time.
+where it stopped, and refuses a file made with other settings. Run one GPU job at a time.
 
 | Paper | Saved | Rerun | Time |
 | --- | --- | --- | --- |
@@ -83,16 +103,16 @@ where it stopped. Run one GPU job at a time.
 | The head and the fixes | `fixes` | `fixes` (after `main`) | 4 loops, 2-2.5 h each |
 | Selection without training | `fusion` | `fusion` (after `main`, `fixes`, `embedder`) | 4 loops, 2-2.5 h each; 4 of 300 questions |
 | With and without an embedder | `embedder` | `embedder` | 5 loops of 300 questions, 40-60 min each |
-| Events or passages | `passages` | `passages` (after `embedder`, `fixes`) | ~10 h for the 1,000 questions, 3-4 h for each 300 |
-| Answers | `answers` | `answers` (after `passages`), then grade | ~25 min per 1,000 questions |
+| Events or passages | `passages` | `passages` | ~10 h for the 1,000 questions, 3-4 h for each 300 |
+| Answers | `answers` | `answers` (after `passages`, `fixes`, `embedder`), then grade | ~25 min per 1,000 questions |
 | The reader that thinks | `thinking` | `thinking` (after `answers`) | ~1.3 h for each of 2 runs |
 | Expansion diagnosis, head weights | `head` | `heads` | 4 loops of 145 questions, then CPU |
 | Feature groups, training size, other models, what position reads | `groups` | `checks` (after `heads`, `main`) | CPU |
 | The passages in a random order | `order` | `order` (after `embedder`, `main`) | 8 loops of 300 questions, 35-45 min each |
 | Judge training | - | `judge` (MuSiQue part only) | 3.4 h for the paper's judge |
 
-Times are for an Apple M5 Pro with 24 GB, except the judge's training (RTX 4070 SUPER, 12 GB). A loop over events takes about 7.8 s a question and
-4.3 GB at its peak; over whole passages 34.7 s and 12.4 GB.
+Times are for an Apple M5 Pro with 24 GB, except the judge's training (RTX 4070 SUPER, 12 GB). A loop over events takes 7.3 to 8.7 s a question and up to
+4.3 GB; over whole passages, a median of 30.3 s (mean 34.7) and 12.4 GB.
 On the M5 Pro, a short run of `judge-train` took about 2.5 s a step and 9.4 GB at its peak.
 
 Loops, heads and the reader give the saved results again on an M5 Pro, question by question, also with sampled thinking. The RAG baseline does
@@ -105,11 +125,11 @@ Recall in %, after two rounds:
 
 | | R@1 | R@2 | R@5 | R@10 | AE@10 | every@600 |
 | --- | --- | --- | --- | --- | --- | --- |
-| MuSiQue, SAG2's loop | 36.43 | 62.61 | 80.12 | 84.53 | 66.30 | 58.0 |
+| MuSiQue, our SAG2 loop | 36.43 | 62.61 | 80.12 | 84.53 | 66.30 | 58.0 |
 | MuSiQue, + head + fixes | 36.52 | 65.00 | 85.03 | 90.75 | 78.60 | 73.7 |
-| 2WikiMultiHopQA, SAG2's loop | 43.45 | 83.90 | 95.78 | 96.28 | 89.60 | 79.3 |
+| 2WikiMultiHopQA, our SAG2 loop | 43.45 | 83.90 | 95.78 | 96.28 | 89.60 | 79.3 |
 | 2WikiMultiHopQA, + head + fixes | 43.92 | 85.90 | 99.50 | 99.67 | 99.00 | 94.9 |
-| HotpotQA, SAG2's loop | 48.35 | 91.85 | 97.90 | 98.55 | 97.20 | 92.9 |
+| HotpotQA, our SAG2 loop | 48.35 | 91.85 | 97.90 | 98.55 | 97.20 | 92.9 |
 | HotpotQA, + head + fixes | 48.45 | 93.55 | 99.20 | 99.60 | 99.30 | 98.4 |
 
 LoCoMo, evidence turns, after two rounds:
@@ -117,13 +137,12 @@ LoCoMo, evidence turns, after two rounds:
 | | multi-hop (282): R@5 | R@10 | every@600 | all (1,536): R@5 | R@10 | every@600 |
 | --- | --- | --- | --- | --- | --- | --- |
 | Hybrid RAG + reranker | 38.2 | 45.5 | 24.5 | 68.8 | 74.5 | 71.1 |
-| BM25 + judge (round 0) | 34.6 | 38.9 | 16.3 | 67.3 | 69.3 | 64.1 |
-| SAG2's loop | 45.8 | 52.1 | 30.9 | 73.3 | 76.2 | 71.7 |
+| Our SAG2 loop | 45.8 | 52.1 | 30.9 | 73.3 | 76.2 | 71.7 |
 | + head, no embedder, no fixes | 54.6 | 62.7 | 43.6 | 79.3 | 83.0 | 79.9 |
 | + head + fixes | 58.9 | 70.0 | 56.0 | 84.1 | 87.8 | 86.1 |
 
 Judged accuracy on MuSiQue (1,000 questions): 5 events 54.2, 5 passages 53.3, hybrid RAG + reranker 33.7 (its best 4 chunks alone, about as long as
-5 events: 25.7). On the weighted 300: SAG2's loop 49.0, + head
+5 events: 25.7). On the weighted 300 (MuSiQue questions in the full set's mix of hop counts: 155, 95 and 50): our SAG2 loop 49.0, + head
 55.7 (5 events each). `saved_tables.sh` prints the rest.
 
 `every@600` (the paper's complete evidence at 600 tokens) is the share of questions whose answer events for every hop are among the top units up to 600 tokens. `R@k`, `AE@10` are SAG2's passage measures.
@@ -148,7 +167,7 @@ stops a run before it could spend more (d1.3-ultra cost about $2.50 for a loop o
 HOSTED_JUDGE=d1.3-ultra MAX_USD=10 bash scripts/reproduce.sh hosted
 ```
 
-every@600 on MuSiQue's 1,000 questions, SAG2's loop and with the head: 60.8 and 80.7 with Gemini Decision 2, 60.2 and 81.5 with d1.3-ultra (4B judge: 58.0
+every@600 on MuSiQue's 1,000 questions, our SAG2 loop and with the head: 60.8 and 80.7 with Gemini Decision 2, 60.2 and 81.5 with d1.3-ultra (4B judge: 58.0
 and 72.6). `results/` holds the per-question recall of these runs, not the providers' outputs.
 
 ## The order of the corpus
@@ -158,7 +177,7 @@ document that is a fair signal; in the benchmarks' pools it partly says which pa
 kept whole, in one random order (`run --shuffle-passages 0`), for the judge's reading and the head's distances alike. every@600 on 300 questions a set (the
 head alone on MuSiQue, the full system on the other two):
 
-| | order | SAG2's loop | with the head | gain | change in the gain |
+| | order | our SAG2 loop | with the head | gain | change in the gain |
 | --- | --- | --- | --- | --- | --- |
 | MuSiQue | the benchmark's | 56.7 | 72.3 | +15.7 [10.7, 20.7] | |
 | | random | 53.0 | 71.3 | +18.3 [13.3, 23.3] | +2.7 [-1.0, +6.7] |
@@ -167,7 +186,7 @@ head alone on MuSiQue, the full system on the other two):
 | HotpotQA | the benchmark's | 91.3 | 98.0 | +6.7 [3.7, 9.7] | |
 | | random | 91.0 | 97.7 | +6.7 [3.7, 10.0] | +0.0 [-1.7, +1.7] |
 
-SAG2's loop never uses the order, so any change in it comes from the judge. This is one random order a set. The four-signal fusion, which reads no distances,
+Our SAG2 loop never uses the order, so any change in it comes from the judge. This is one random order a set. The four-signal fusion, which reads no distances,
 reaches 68.3 on the shuffled MuSiQue questions; the six-signal one, which does, was not run on them.
 
 `heads/order_free/*.npz` are the same heads refitted with position measured only inside the seed's own passage, which no order can change. On the shuffled
@@ -194,6 +213,17 @@ HEADS=heads/order_free SHUFFLE=0 RUNS=runs/order_free bash scripts/reproduce.sh 
 
 `which-bridges --help` lists all commands.
 
+## Citation
+
+```bibtex
+@misc{lerman2026bridges,
+  title  = {Which Bridges to Follow? Better Candidate Selection Fixes the Weak Step in Judged Multi-Hop Retrieval},
+  author = {Lerman, Alex},
+  year   = {2026},
+  url    = {https://github.com/AlexLerman/which-bridges}
+}
+```
+
 ## Licence
 
-MIT for the code (`LICENSE`). Data and models keep their own licences: see [NOTICE.md](NOTICE.md).
+MIT for the code (`LICENSE`). The judge adapter is for non-commercial use only, because of its training data. Data and models keep their own licences: see [NOTICE.md](NOTICE.md).

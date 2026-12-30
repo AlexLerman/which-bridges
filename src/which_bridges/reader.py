@@ -15,7 +15,7 @@ import zlib
 import mlx.core as mx
 import numpy as np
 
-from .data import read_rows
+from .data import file_id, read_rows, resume_rows
 from .decision_mode import backbone_of
 from .pool import Pool
 from .text import normalize_answer, stamp
@@ -44,7 +44,9 @@ def prompt(tok, context: str, question: str, in_system: bool, thinking: bool = F
 
 
 def string_match(prediction: str, golds: list[str]) -> bool:
-    return any(normalize_answer(g) in normalize_answer(prediction) for g in golds)
+    """Whether a gold answer is in the prediction, both normalized; a gold with nothing left ("The") matches nothing."""
+    said = normalize_answer(prediction)
+    return any(g in said for g in map(normalize_answer, golds) if g)
 
 
 class Steering:
@@ -159,8 +161,8 @@ def main(a: argparse.Namespace) -> None:
     qs = [q for q in read_rows(a.pool_dir / "gold.jsonl") if q["id"] in want]
     if len(qs) != len(want):
         raise SystemExit(f"{len(want) - len(qs)} questions are not in {a.pool_dir}/gold.jsonl")
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    rows = read_rows(a.out) if a.out.exists() else []
+    rows = resume_rows(a.out, {"read": file_id(a.selection or a.excerpts), "model": a.model.name, "max_tokens": a.max_tokens,
+                               "think": a.think, "steer": file_id(a.steer) if a.steer else None, "steer_alpha": a.steer_alpha})
     todo = [q for q in qs if q["id"] not in {r["id"] for r in rows}]
     stamp(f"{len(qs)} questions ({len(rows)} done)")
     if todo:

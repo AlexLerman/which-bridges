@@ -10,7 +10,6 @@ All out of fold over the head's own five folds. Read-out: open hops with an answ
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np

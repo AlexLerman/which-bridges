@@ -246,7 +246,7 @@ def rag_measures(ranked: list[int], gold: dict, chunks: list) -> dict[str, float
     return {**turn_measures(view(ranked), view(kept), t, set(gold["turns"])), **protocol_measures(mine, set(gold["turns"]))}
 
 
-NAMES = {"rag": "Hybrid RAG + reranker", "round0": "BM25 + judge (round 0)", "sag2": "SAG2's loop", "no_embedder": "+ head, no embedder, no fixes",
+NAMES = {"rag": "Hybrid RAG + reranker", "round0": "BM25 + judge (round 0)", "sag2": "Our SAG2 loop", "no_embedder": "+ head, no embedder, no fixes",
          "full": "+ head + fixes"}
 PAIRS = (("full", "sag2"), ("no_embedder", "sag2"), ("full", "no_embedder"), ("full", "rag"), ("sag2", "rag"))
 
@@ -291,7 +291,7 @@ def protocol_table(per: dict[str, dict]) -> str:
 def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--saved", type=Path, help="results/recall/locomo.json.gz; or, from finished runs:")
     ap.add_argument("--pool-dir", type=Path, help="pools/locomo")
-    for n, text in (("sag2", "SAG2's loop (its round 0 is a row too)"), ("no-embedder", "the head without the embedder"), ("full", "the full system"),
+    for n, text in (("sag2", "our SAG2 loop (its round 0 is a row too)"), ("no-embedder", "the head without the embedder"), ("full", "the full system"),
                     ("rag", "locomo-rag's file")):
         ap.add_argument(f"--{n}", type=Path, help=text)
     ap.add_argument("--save", type=Path, help="write the per-question measures (.json.gz)")

@@ -21,6 +21,7 @@ import urllib.request
 
 import numpy as np
 
+from .data import drop_partial_line, read_rows
 from .pool import Pool
 
 # questions: events a request; usd: $ per million input tokens (December 2026; check the provider's price list); tpm: input tokens a minute
@@ -76,7 +77,9 @@ class HostedJudge:
             raise SystemExit(f"--hosted-judge {model}: set {self.p['key']}")
         self.context, self.workers, self.max_usd, self.post = context, workers, max_usd, post or self._post
         self.files = [Path(f"{out}.hosted_{x}.jsonl") for x in ("cache", "usage")]
-        rows = [[json.loads(x) for x in f.read_text().splitlines()] if f.exists() else [] for f in self.files]
+        for f in filter(Path.exists, self.files):
+            drop_partial_line(f)
+        rows = [read_rows(f) if f.exists() else [] for f in self.files]
         self.cache, self.spent = {r["k"]: r["p"] for r in rows[0]}, sum(r["usd"] for r in rows[1])
         self.lock, self.recent = threading.Lock(), []
 
@@ -101,11 +104,15 @@ class HostedJudge:
             shared = f"Question: {q['question']}"
             if ctx:
                 shared += "\n\nContext passages (already retrieved; for connecting facts only):\n\n" + "\n\n".join(f"[{i}] {self.text(e)}" for i, e in enumerate(ctx, 1))
+
+            def ask(part: list[int]) -> None:  # kept as soon as it is answered: another request may fail
+                got = {keys[e]: p for e, p in self.request(shared, part).items()}
+                self._write(0, [{"k": k, "p": p} for k, p in got.items()])
+                self.cache.update(got)
+
             n = self.p["questions"]
             with ThreadPoolExecutor(self.workers) as ex:
-                got = {e: p for part in ex.map(lambda i: self.request(shared, todo[i: i + n]), range(0, len(todo), n)) for e, p in part.items()}
-            self.cache.update({keys[e]: p for e, p in got.items()})
-            self._write(0, [{"k": keys[e], "p": p} for e, p in got.items()])
+                list(ex.map(ask, [todo[i: i + n] for i in range(0, len(todo), n)]))
         return [self.cache[keys[e]] for e in events]
 
     def request(self, shared: str, events: list[int]) -> dict[int, float]:

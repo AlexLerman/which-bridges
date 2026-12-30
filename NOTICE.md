@@ -19,6 +19,12 @@ description in the SAG2 paper (arXiv 2610.22588) and contains none of its author
 The optional hosted judges (`run --hosted-judge`: Liquid's d1.3-ultra, Google's Gemini Decision 2) are under their providers' terms. No key and none of their
 outputs are in this repository.
 
+## The judge adapter (a release file, not in the repository)
+
+`decision.safetensors` holds LoRA weights for Qwen3.5-4B, trained to give mammoth-1's probabilities on 1,805 questions with the passages retrieved for them.
+The questions come from MuSiQue (CC BY 4.0), 2WikiMultiHopQA, HotpotQA (CC BY-SA 4.0), IIRC, SQuAD 2.0, QAConv, QuALITY, FriendsQA and PerLTQA.
+**PerLTQA is CC BY-NC 4.0, so we release the adapter for non-commercial use only (CC BY-NC 4.0).** It contains no text of these datasets.
+
 ## Included, derived from the above
 
 - `data/judge_reads_musique.jsonl.gz`: 1,000 questions of MuSiQue's training split (CC BY 4.0; Trivedi et al., 2022), the numbers of
