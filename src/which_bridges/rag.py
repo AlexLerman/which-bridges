@@ -1,6 +1,7 @@
 """The answer baseline, hybrid RAG + reranker: BM25 and Qwen3-Embedding-0.6B over two-sentence chunks of the same passages,
 fused by reciprocal rank; Qwen3-Reranker-0.6B reorders the fused top 50; the reader gets the top 16 chunks, each with its
-neighbour on either side, in corpus order. `rag` writes {question id: excerpts}, which `read --excerpts` answers from."""
+neighbour on either side, in corpus order. `rag` writes {question id: excerpts}, which `read --excerpts` answers from;
+--out-short writes the best four chunks alone too (about as long as five events), from the same retrieval."""
 from __future__ import annotations
 
 import argparse
@@ -100,6 +101,8 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--rerank-top", type=int, default=50)
     ap.add_argument("--only-ids", type=Path)
     ap.add_argument("--out", type=Path, required=True, help="{question id: excerpts} (.json)")
+    ap.add_argument("--out-short", type=Path, help="the same from the best --short-top chunks, without neighbours")
+    ap.add_argument("--short-top", type=int, default=4)
 
 
 def main(a: argparse.Namespace) -> None:
@@ -117,15 +120,18 @@ def main(a: argparse.Namespace) -> None:
     if a.only_ids:
         want = set(json.loads(a.only_ids.read_text()))
         qs = [q for q in qs if q["id"] in want]
-    out, t0 = {}, time.perf_counter()
+    out, short, t0 = {}, {}, time.perf_counter()
+    excerpts = lambda kept: "\n".join(f"[{passages[chunks[j].passage][0]}] {chunks[j].text}" for j in kept)  # noqa: E731
     for n, q in enumerate(qs, 1):
         fused = fuse([bm25.scores(q["question"]), V @ embedder.embed([q["question"]], query=True)[0]])
         head = np.argsort(-fused, kind="stable")[: a.rerank_top]
         sc = reranker.scores(q["question"], [chunks[i].text for i in head])
-        kept = pick(chunks, [int(i) for i in head[np.argsort(-sc, kind="stable")]])
-        out[q["id"]] = "\n".join(f"[{passages[chunks[j].passage][0]}] {chunks[j].text}" for j in kept)
+        ranked = [int(i) for i in head[np.argsort(-sc, kind="stable")]]
+        out[q["id"]], short[q["id"]] = excerpts(pick(chunks, ranked)), excerpts(pick(chunks, ranked, a.short_top, 0))
         if n % 10 == 0 or n == len(qs):
             el = (time.perf_counter() - t0) / 60
             stamp(f"{n}/{len(qs)} | {el:.1f} min elapsed, ~{el / n * (len(qs) - n):.0f} min left")
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    a.out.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    for path, x in ((a.out, out), (a.out_short, short)):
+        if path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")

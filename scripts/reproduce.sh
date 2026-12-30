@@ -7,13 +7,18 @@
 #   main        main results, the paired gain, the budget figure: SAG2's loop and the full system on three sets (6 x 2-2.5 h)
 #   fixes       the head without the fixes and the fixes without the head, MuSiQue and 2Wiki (4 x 2-2.5 h)
 #   embedder    no embedder, hybrid round 0, on the weighted 300 (5 x 40-60 min)
-#   order       the weighted 300 with the passages in a random order (3 x 35-45 min); needs `embedder`
+#   fusion      untrained rank fusions in the head's place: 4 and 6 signals on MuSiQue and 2Wiki (4 x 2-2.5 h), four on the
+#               weighted 300 (4 x 40-60 min); needs `main`, `fixes`, `embedder`
+#   order       the weighted 300, and 300 questions each of 2Wiki and HotpotQA, with the passages in a random order (8 x 35-45
+#               min); needs `embedder`, `main`
+#   hosted      MuSiQue with a paid judge, SAG2's loop and the head; HOSTED_JUDGE names the model (d1.3-ultra with LIQUID_API_KEY,
+#               gemini-decision-2 with GEMINI_API_KEY), MAX_USD caps each loop's cost; sends questions and passages to that company
 #   locomo      LoCoMo, 1,536 questions: SAG2's loop, the head without the embedder, the full system (3 x 1.5-2 h), the RAG
 #               baseline's ranking (~20 min), the table
 #   passages    whole passages as units: the weighted 300 (2 x 3-4 h) and all 1,000 (~10 h); needs `embedder` and `fixes`
 #   answers     the reader on every cut and on RAG (~25 min per 1,000 questions, RAG's retrieval extra); needs `passages`, `fixes`
 #   thinking    the thinking reader on the weighted 300 (2 x ~1.3 h); needs `answers`
-#   checks      feature groups, training sizes, the pool's file order (CPU); needs `heads`, `main`
+#   checks      feature groups, training sizes, other models, the pool's file order (CPU); needs `heads`, `main`
 #   judge       trains the judge (~3.4 h on an RTX 4070 SUPER with MLX's CUDA build). The reads of the other sources are not in
 #               this repository, so this trains on the MuSiQue half: a different judge from the paper's.
 # Settings (environment): MODELS (models/), DATA (pools/), RUNS (runs/), JUDGE (the adapter), HEADS (heads/ or heads/order_free),
@@ -35,7 +40,7 @@ loop() {  # OUT SET UNITS(events|passages) [options]: one loop
   [ "$3" = passages ] && { pool=pool_passages; gold=gold_passages; emb=$DATA/$2/embeddings_passages; }
   shift 3
   echo "== $out"
-  $WB run --pool $DATA/$set/$pool.npz --questions $DATA/$set/$gold.jsonl --model $LM --judge $JUDGE --embedder $EMB \
+  $WB run --pool $DATA/$set/$pool.npz --questions $DATA/$set/$gold.jsonl --model $LM ${JUDGE_ARGS:---judge $JUDGE} --embedder $EMB \
     --embeddings $emb --out $RUNS/$out.jsonl "$@" ${LOOP_ARGS:-}
 }
 pools() { $WB pools musique 2wiki hotpotqa locomo musique_train --model $LM --out $DATA ${BENCHMARKS:+--benchmarks $BENCHMARKS} \
@@ -58,6 +63,17 @@ main() { for s in musique 2wiki hotpotqa; do
     save ${s}_sag2 $s pool; save ${s}_full $s pool; compare ${s}_full ${s}_sag2 $s
     $WB budget ${s}_sag2=$RUNS/recall/${s}_sag2.json.gz ${s}_full=$RUNS/recall/${s}_full.json.gz
   done; }
+share() { $WB share --base $RUNS/recall/$3.json.gz --head $RUNS/recall/$2.json.gz --fusion $RUNS/recall/$1.json.gz; }
+fusion() { local n s
+  for s in musique 2wiki; do for n in 4 6; do
+    loop ${s}_fusion$n $s events --dedup --head fusion:$n $ORDER; save ${s}_fusion$n $s pool; share ${s}_fusion$n ${s}_head ${s}_sag2
+  done; done
+  for n in 4 6 words no_embedder; do loop w300_fusion_$n musique events --only-ids $IDS --dedup --head fusion:$n $ORDER; save w300_fusion_$n musique pool; done
+  for n in 4 6; do share w300_fusion_$n w300_head w300_sag2; done; for n in words no_embedder; do share w300_fusion_$n w300_head_no_embedder w300_sag2; done
+}
+hosted() { local m=${HOSTED_JUDGE:?set it to the model, e.g. d1.3-ultra} JUDGE_ARGS; JUDGE_ARGS="--hosted-judge $m ${MAX_USD:+--max-usd $MAX_USD}"
+  loop hosted_${m}_sag2 musique events $ORDER; loop hosted_${m}_head musique events --dedup --head $HEADS/events.npz $ORDER
+  for r in sag2 head; do save hosted_${m}_$r musique pool; done; compare hosted_${m}_head hosted_${m}_sag2 musique; }
 fixes() { for s in musique 2wiki; do
     loop ${s}_fixes $s events $FIXES $ORDER; loop ${s}_head $s events --dedup --head $HEADS/events.npz $ORDER
     save ${s}_fixes $s pool; save ${s}_head $s pool
@@ -74,8 +90,15 @@ order() {
   loop w300_shuffled_sag2 musique events --only-ids $IDS --shuffle-passages 0
   loop w300_shuffled_head musique events --only-ids $IDS --dedup --head heads/events.npz --shuffle-passages 0
   loop w300_shuffled_head_order_free musique events --only-ids $IDS --dedup --head heads/order_free/events.npz --shuffle-passages 0
-  for r in w300_shuffled_sag2 w300_shuffled_head w300_shuffled_head_order_free; do save $r musique pool; done
-  local R=$RUNS/recall
+  loop w300_shuffled_fusion4 musique events --only-ids $IDS --dedup --head fusion:4 --shuffle-passages 0
+  for r in w300_shuffled_sag2 w300_shuffled_head w300_shuffled_head_order_free w300_shuffled_fusion4; do save $r musique pool; done
+  local R=$RUNS/recall s
+  for s in 2wiki hotpotqa; do
+    loop ${s}300_shuffled_sag2 $s events --only-ids data/${s}_300_ids.json --shuffle-passages 0
+    loop ${s}300_shuffled_full $s events --only-ids data/${s}_300_ids.json $FIXES --head heads/full.npz --shuffle-passages 0
+    save ${s}300_shuffled_sag2 $s pool; save ${s}300_shuffled_full $s pool
+    $WB check-order --head $R/${s}_full.json.gz --base $R/${s}_sag2.json.gz --shuffled-head $R/${s}300_shuffled_full.json.gz --shuffled-base $R/${s}300_shuffled_sag2.json.gz
+  done
   $WB check-order --head $R/w300_head.json.gz --base $R/w300_sag2.json.gz --shuffled-head $R/w300_shuffled_head.json.gz --shuffled-base $R/w300_shuffled_sag2.json.gz
 }
 locomo() {
@@ -102,18 +125,19 @@ answers() {
   cut w300_sag2_5events w300_sag2 k5; cut w300_sag2_5passages w300_passages_sag2 p5 $P
   for x in 1k_5passages 1k_5events w300_5passages w300_5events w300_600tokens w300_same_tokens w300_sag2_5events w300_sag2_5passages; do
     answer $x --selection $RUNS/selections/$x.json; done
-  [ -s $RUNS/selections/rag.json ] || $WB rag --pool-dir $DATA/musique --model $LM --embedder $EMB --reranker $RER --out $RUNS/selections/rag.json
-  answer 1k_rag --excerpts $RUNS/selections/rag.json
+  [ -s $RUNS/selections/rag4.json ] || $WB rag --pool-dir $DATA/musique --model $LM --embedder $EMB --reranker $RER --out $RUNS/selections/rag.json --out-short $RUNS/selections/rag4.json
+  answer 1k_rag --excerpts $RUNS/selections/rag.json; answer 1k_rag4 --excerpts $RUNS/selections/rag4.json
   echo "string match is in the log above; for judged accuracy: which-bridges grade-export / grade-import (README)"
 }
 thinking() { for x in w300_5passages w300_same_tokens; do answer ${x}_thinking --selection $RUNS/selections/$x.json --think 2048 --steer assets/steering.npz; done; }
 checks() {
   local A="--dump $RUNS/cands_full --pool $DATA/musique_train/pool.npz"
   $WB check-groups $A --position corpus --out $RUNS/tables/groups_corpus.md; $WB check-groups $A --position passage --out $RUNS/tables/groups_passage.md
+  $WB check-models $A --position corpus --out $RUNS/tables/models_corpus.md; $WB check-models $A --position passage --out $RUNS/tables/models_passage.md
   $WB check-layout $A --out $RUNS/tables/layout.md
   local F="" s; for s in musique 2wiki hotpotqa; do F="$F --found $DATA/$s:$RUNS/${s}_full.jsonl:$RUNS/${s}_sag2.jsonl"; done
   $WB check-pool-order $DATA/musique $DATA/2wiki $DATA/hotpotqa $DATA/musique_train $F --out $RUNS/tables/pool_order.md
 }
 judge() { $WB judge-train --reads data/judge_reads_musique.jsonl.gz $DATA/musique_train/pool.npz --model $LM --out $RUNS/judge; }
 [ $# -gt 0 ] || { sed -n '2,/^set -eu/p' "$0"; exit 1; }
-for step in "$@"; do case $step in pools|heads|main|fixes|embedder|order|locomo|passages|answers|thinking|checks|judge) $step;; *) echo "unknown step $step"; exit 1;; esac; done
+for step in "$@"; do case $step in pools|heads|main|fixes|embedder|fusion|order|hosted|locomo|passages|answers|thinking|checks|judge) $step;; *) echo "unknown step $step"; exit 1;; esac; done

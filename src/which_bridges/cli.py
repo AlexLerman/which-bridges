@@ -18,6 +18,8 @@ COMMANDS = {
     "judge-train": ("judge_train", "add_arguments", "main", "train the judge's adapter on a teacher's probabilities (GPU)"),
     "budget": ("measures", "add_budget_arguments", "main_budget", "complete evidence against the token budget (the paper's figure)"),
     "check-order": ("measures", "add_order_arguments", "main_order", "the head's gain with the passages shuffled, against file order"),
+    "share": ("measures", "add_share_arguments", "main_share", "an untrained fusion's share of the head's gain"),
+    "check-models": ("checks", "add_models_arguments", "main_models", "untrained fusions, boosted trees and a small network in the head's place (CPU)"),
     "check-groups": ("checks", "add_groups_arguments", "main_groups", "the head without each feature group, or with fewer questions (CPU)"),
     "check-layout": ("checks", "add_head_arguments", "main_layout", "the head and the pool's file order (CPU)"),
     "check-pool-order": ("checks", "add_pool_order_arguments", "main_pool_order", "how close a question's gold passages sit (CPU)"),

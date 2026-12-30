@@ -9,7 +9,7 @@ import pytest
 from which_bridges import words as W
 from which_bridges.cuts import cut
 from which_bridges.features import FEATURES, GROUPS, TextFeatures, design, position_features, shuffled_place
-from which_bridges.head import BridgeHead
+from which_bridges.head import BridgeHead, FusionHead, fuse_ranks, load_head
 from which_bridges.loop import LoopConfig, check_hop_mix, run_question
 from which_bridges.measures import arm_view, cut_budget, hops_kept, question_measures, recall_at
 from which_bridges.pool import Pool, map_gold, passage_pool
@@ -126,6 +126,21 @@ def test_the_head_replaces_the_expansion_and_brings_its_layout(world, tmp_path):
     assert np.expm1(c["r1_X"][:, FEATURES.index("dt_seed")]).round().tolist() == [1, 50]
     with pytest.raises(ValueError):
         BridgeHead(save_head(tmp_path / "x.npz", {}, "elsewhere"))
+
+
+def test_a_fusion_sums_reciprocal_ranks(world):
+    X = np.zeros((3, len(FEATURES)))
+    at = FEATURES.index
+    X[:, at("max_act")], X[:, at("q_bm25")], X[:, at("dt_seed")], X[:, at("seed_w")] = [2, 2, 1], [0, 1, 5], [3, 1, 1], [1, 1, 1]
+    r = lambda *ranks: sum(1 / (60 + x) for x in ranks)  # noqa: E731
+    assert FusionHead("fusion:words").score("q", X) == pytest.approx([r(1, 3), r(2, 2), r(3, 1)])  # a tie: the earlier event
+    assert FusionHead("fusion:no_embedder").score("q", X) == pytest.approx([r(1.5, 3, 3, 2), r(1.5, 2, 1.5, 2), r(3, 1, 1.5, 2)])  # nearer is better
+    assert fuse_ranks(X[:0], FEATURES, FusionHead.WORDS, True).shape == (0,)
+    assert [FusionHead(n).dense for n in FusionHead.SIGNALS] == [True, True, False, False]
+    with pytest.raises(SystemExit):
+        load_head("fusion:7")
+    cfg = LoopConfig(K=1, N=(1, 1), keep=4, dedup=True)
+    assert ask(world, cfg, head=load_head("fusion:words"), text=TextFeatures(world[0], world[1], dense=False))[1]["new"][0] in (5, 21)
 
 
 def test_a_shuffled_pool_changes_the_reading_order_and_the_distances(world, tmp_path):

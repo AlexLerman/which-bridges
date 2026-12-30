@@ -1,5 +1,5 @@
 """The bridge head: a class-balanced logistic regression over design() of a round's candidates (56 weights for 28
-features), and its fit.
+features), its fit, and the untrained rank fusions that can take its place.
 
 A saved head is an npz: `names` (its features, by name), `position` (the layout its position features were fitted with,
 features.LAYOUTS; a head without the key reads the file order, "corpus"), `ids` and `fold` (the training questions), and
@@ -46,6 +46,49 @@ class BridgeHead:
     def score(self, qid: str, F: np.ndarray) -> np.ndarray:
         mean, scale, coef, b0 = self.models[self.model_for(qid)]
         return ((design(F[:, self.cols]) - mean) / scale) @ coef + b0
+
+
+class FusionHead:
+    """The head's place with no training: every candidate is ranked by each signal, and the reciprocal ranks 1 / (60 + rank)
+    are summed. Distance (its log, ascending) and the seed's weight tie often, so where they are used tied candidates share
+    their mean rank; else a tie goes to the earlier event. The two were added on MuSiQue training questions (check-models)."""
+
+    WORDS = (("max_act",), ("unit_bm25", "q_bm25"))  # word activation, BM25
+    DENSE = (("tq_cos",), ("ts_max",))  # the question's and the best seed's cosine
+    SEED = (("dt_seed",), ("seed_w",))  # distance to the nearest seed, the best seed's judged weight
+    SIGNALS = {"fusion:4": WORDS + DENSE, "fusion:6": WORDS + DENSE + SEED, "fusion:words": WORDS, "fusion:no_embedder": WORDS + SEED}
+    layout, phrases = "corpus", False
+
+    def __init__(self, name: str):
+        if name not in self.SIGNALS:
+            raise SystemExit(f"--head {name}: the untrained fusions are {', '.join(self.SIGNALS)}")
+        self.path, self.signals = name, self.SIGNALS[name]
+        self.dense = bool({f for s in self.signals for f in s} & set(EMBEDDER))
+
+    def score(self, qid: str, F: np.ndarray) -> np.ndarray:
+        return fuse_ranks(F, FEATURES, self.signals, mean_ties=("dt_seed",) in self.signals)
+
+
+def fuse_ranks(X: np.ndarray, names, signals, mean_ties: bool, k: int = 60) -> np.ndarray:
+    """The reciprocal ranks of each signal (a sum of features; higher is better, except a distance), summed. X's rows are
+    the candidates in corpus order."""
+    out = np.zeros(len(X))
+    for signal in signals:
+        s = sum(X[:, list(names).index(f)] for f in signal).astype(np.float64)
+        s = -s if signal == ("dt_seed",) else s
+        if mean_ties:
+            _, inv, n = np.unique(-s, return_inverse=True, return_counts=True)
+            rank = (np.cumsum(n) - (n - 1) / 2)[inv]
+        else:
+            rank = np.empty(len(X))
+            rank[np.argsort(-s, kind="stable")] = np.arange(1, len(X) + 1)
+        out += 1 / (k + rank)
+    return out
+
+
+def load_head(spec: str | Path) -> BridgeHead | FusionHead:
+    """heads/X.npz, or fusion:NAME."""
+    return FusionHead(str(spec)) if str(spec).startswith("fusion:") else BridgeHead(spec)
 
 
 def head_pick(evs: np.ndarray, scores: np.ndarray, N: int) -> list[int]:

@@ -167,9 +167,9 @@ def add_order_arguments(ap: argparse.ArgumentParser) -> None:
 def main_order(a: argparse.Namespace) -> None:
     """Does the head's gain change when the passages are shuffled? Paired by question, after two rounds."""
     runs = {n: load_measures(getattr(a, n), a.pool)[0] for n in ("head", "base", "shuffled_head", "shuffled_base")}
-    ids = sorted(runs["head"])
-    if any(sorted(r) != ids for r in runs.values()):
-        raise SystemExit("the four runs must hold the same questions")
+    ids = sorted(runs["shuffled_head"])  # the file-order runs may hold more questions
+    if sorted(runs["shuffled_base"]) != ids or any(q not in runs[n] for n in ("head", "base") for q in ids):
+        raise SystemExit("the shuffled runs must hold the same questions, and the others every one of them")
     f = lambda d: "{:+.1f} [{:+.1f}, {:+.1f}]".format(*(100 * v for v in (d.mean(), *paired_ci(d))))  # noqa: E731
     print(f"{len(ids)} questions, %, gains with 95% paired bootstrap intervals\n\n| measure | loop, file order | + head | gain | loop, shuffled | "
           "+ head | gain | change in the gain |\n|" + " --- |" * 8)
@@ -178,6 +178,31 @@ def main_order(a: argparse.Namespace) -> None:
         g0, g1 = x["head"] - x["base"], x["shuffled_head"] - x["shuffled_base"]
         v = {n: f"{100 * y.mean():.1f}" for n, y in x.items()}
         print(f"| {k} | {v['base']} | {v['head']} | {f(g0)} | {v['shuffled_base']} | {v['shuffled_head']} | {f(g1)} | {f(g1 - g0)} |")
+
+
+def add_share_arguments(ap: argparse.ArgumentParser) -> None:
+    for n, text in (("base", "SAG2's loop"), ("head", "+ the head"), ("fusion", "+ an untrained fusion")):
+        ap.add_argument(f"--{n}", type=Path, required=True, help=text + ": loop.jsonl, or a results/*.json.gz")
+    ap.add_argument("--pool", type=Path, help="the pool.npz of the loop.jsonl files")
+
+
+def main_share(a: argparse.Namespace) -> None:
+    """The untrained fusion's share of the head's gain, (fusion - base) / (head - base), after two rounds."""
+    b, h, f = (load_measures(x, a.pool)[0] for x in (a.base, a.head, a.fusion))
+    ids = sorted(f)
+    if any(q not in x for x in (b, h) for q in ids):
+        raise SystemExit("every question of the fusion needs its rows in the other two runs")
+    ix = np.random.default_rng(0).integers(0, len(ids), size=(10_000, len(ids)))
+    ci = lambda v: tuple(np.quantile(v, (0.025, 0.975)))  # noqa: E731
+    gain = lambda d: "{:+.1f} [{:+.1f}, {:+.1f}]".format(100 * d.mean(), *ci(100 * d[ix].mean(1)))  # noqa: E731
+    print(f"{len(ids)} questions, %, 95% paired bootstrap intervals\n\n| measure | loop | fusion | head | fusion - loop | head - loop | "
+          "head - fusion | share of the head's gain |\n|" + " --- |" * 8)
+    for k in ("every@600", "all@16", "R@5"):
+        x, y, z = (np.array([r[q]["J2"][k] for q in ids]) for r in (b, h, f))
+        d = (y - x)[ix].mean(1)
+        share = "" if y.mean() <= x.mean() or (d <= 0).any() else "{:.0f}% [{:.0f}, {:.0f}]".format(
+            *(100 * v for v in ((z - x).mean() / (y - x).mean(), *ci((z - x)[ix].mean(1) / d))))
+        print(f"| {k} | {100 * x.mean():.1f} | {100 * z.mean():.1f} | {100 * y.mean():.1f} | {gain(z - x)} | {gain(y - x)} | {gain(y - z)} | {share} |")
 
 
 def add_recall_arguments(ap: argparse.ArgumentParser) -> None:

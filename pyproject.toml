@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "which-bridges"
 version = "0.0.0.dev0"
-description = "Code for \"Which Bridges to Follow?\": a 56-weight head for judged multi-hop retrieval with a local 4B judge"
+description = "Code for \"Which Bridges to Follow?\": better candidate selection for judged multi-hop retrieval with a local 4B judge"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }

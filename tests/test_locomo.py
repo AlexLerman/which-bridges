@@ -51,6 +51,15 @@ def test_turns_count_only_in_their_own_conversation():
     assert locomo.turn_measures(locomo.own([(1, ["D1:1"])], 0), [], 0, {"D1:1"})["R@5"] == 0
 
 
+def test_the_published_protocols_rank_one_conversations_turns_and_sessions():
+    units = [(["D1:1", "D1:2"], [1]), (["D1:2"], [1]), (["D2:1"], [2]), ([], []), (["D3:4"], [3])]
+    m = locomo.protocol_measures(units, {"D1:2", "D3:4"})
+    assert m["turns@5"] == 1 and m["sessions@2"] == 0.5 and m["sessions@5"] == 1 and m["units_all@10"] == 1
+    assert locomo.protocol_measures(units[:3], {"D1:2", "D3:4"})["units@10"] == 0.5
+    pool = Pool({"ids": [0] * 4, "off": [0, 1, 2, 3, 4], "passage": [0, 0, 1, 1]})
+    assert locomo.passage_sessions(pool, {0: [0, []], 1: [0, ["D2:1"]], 2: [0, []], 3: [0, []]}) == {0: 2}
+
+
 def test_from_the_file_to_the_table(tmp_path, models, capsys):
     d, base = tmp_path, str(models["base"])
     (d / "locomo10.json").write_text(json.dumps(DATA))
@@ -81,4 +90,5 @@ def test_from_the_file_to_the_table(tmp_path, models, capsys):
     main(["locomo", "--pool-dir", str(p), "--sag2", str(d / "sag2.jsonl"), "--full", str(d / "full.jsonl"), "--rag", str(d / "rag.json"), "--save", str(d / "m.json.gz")])
     new = capsys.readouterr().out
     main(["locomo", "--saved", str(d / "m.json.gz")])
-    assert new == capsys.readouterr().out and "| Hybrid RAG + reranker | " in new and "multi-hop (2 questions)" in new
+    assert new == capsys.readouterr().out
+    assert "| Hybrid RAG + reranker | " in new and "multi-hop (2 questions)" in new and "Published protocols" in new

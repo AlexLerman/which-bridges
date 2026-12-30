@@ -16,12 +16,16 @@ description in the SAG2 paper (arXiv 2610.22588) and contains none of its author
 | HotpotQA | CC BY-SA 4.0 | hotpotqa.github.io |
 | LoCoMo | CC BY-NC 4.0 (non-commercial); downloaded, never redistributed here | github.com/snap-research/locomo |
 
+The optional hosted judges (`run --hosted-judge`: Liquid's d1.3-ultra, Google's Gemini Decision 2) are under their providers' terms. No key and none of their
+outputs are in this repository.
+
 ## Included, derived from the above
 
 - `data/judge_reads_musique.jsonl.gz`: 1,000 questions of MuSiQue's training split (CC BY 4.0; Trivedi et al., 2022), the numbers of
   the events retrieved for them, and mammoth-1's probability for each event. No passage text.
 - `data/*_ids.json`, `data/pools.json`: question ids and checksums.
 - `heads/*.npz`: logistic-regression weights fitted on MuSiQue training questions.
-- `results/recall/*`: per-question measures (question ids and numbers; for LoCoMo, a conversation's and a question's position in its file). `results/answers/*`: per-question verdicts of an external
+- `results/recall/*`: per-question measures (question ids and numbers; for LoCoMo, a conversation's and a question's position in its file). The `hosted_*` files are recall measured against
+  the benchmarks' labels, without the hosted judges' scores. `results/answers/*`: per-question verdicts of an external
   judge (Gemini Helium) and string matches; no questions, answers or model outputs.
 - `assets/steering.npz`: two vectors of Qwen3.5-4B's hidden size, computed from its states on questions of MuSiQue, MMLU-Pro and MATH.

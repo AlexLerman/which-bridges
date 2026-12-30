@@ -20,7 +20,7 @@ import numpy as np
 
 from .data import read_rows
 from .features import FEATURES, LAYOUTS, TextFeatures, candidate_features, shuffled_place
-from .head import BridgeHead, head_pick
+from .head import BridgeHead, FusionHead, head_pick, load_head
 from .pool import Pool
 from .text import stamp
 from .words import (HUB, BM25Words, HybridWords, WordIndex, activate, expand, question_bm25, question_units, seed_units,
@@ -40,7 +40,7 @@ class LoopConfig:
     dedup: bool = False  # the duplicate rule: a word that reaches the same unjudged events as a better one is skipped
 
 
-def run_question(q: dict, judge, pool: Pool, words: WordIndex, cfg: LoopConfig, head: BridgeHead | None = None,
+def run_question(q: dict, judge, pool: Pool, words: WordIndex, cfg: LoopConfig, head: BridgeHead | FusionHead | None = None,
                  text: TextFeatures | None = None, layout: str = "corpus", candidates: dict | None = None,
                  place: np.ndarray | None = None) -> tuple[list[dict], dict]:
     """The rounds of one question: q = {id, read (round 0's events), words (its words in the pool, in order), q_vec}.
@@ -149,8 +149,12 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--judge", type=Path, help="the judge adapter, decision.safetensors")
     ap.add_argument("--judge-from", type=Path, help="no model: take the judge's logits from a finished loop.jsonl (a check "
                     "of the loop on the CPU; stops at an event that loop never judged)")
+    ap.add_argument("--hosted-judge", metavar="MODEL", help="a paid decision model instead of the adapter: d1.3-ultra (key in "
+                    "LIQUID_API_KEY) or a Gemini Decision 2 id (GEMINI_API_KEY); sends the questions and passages to that company")
+    ap.add_argument("--max-usd", type=float, help="stop a hosted judge before it could spend more than this")
     ap.add_argument("--out", type=Path, required=True, help="the loop.jsonl to write (or resume)")
-    ap.add_argument("--head", type=Path, help="heads/X.npz; without it, SAG2's expansion")
+    ap.add_argument("--head", help="heads/X.npz, or an untrained rank fusion: fusion:4, fusion:6, fusion:words, "
+                    "fusion:no_embedder; without it, SAG2's expansion")
     ap.add_argument("--embedder", type=Path, help="Qwen3-Embedding-0.6B (the head's embedder features, hybrid round 0)")
     ap.add_argument("--embeddings", type=Path, help="the pool's event-embedding cache (made on first use)")
     ap.add_argument("--round0", choices=("bm25", "hybrid"), default="bm25")
@@ -193,11 +197,11 @@ def replay_judge(path: Path):
 def main(a: argparse.Namespace) -> None:
     from transformers import AutoTokenizer
 
-    if bool(a.judge) == bool(a.judge_from):
-        raise SystemExit("give --judge (the adapter) or --judge-from (a finished loop)")
-    head = BridgeHead(a.head) if a.head else None
+    if sum(map(bool, (a.judge, a.judge_from, a.hosted_judge))) != 1:
+        raise SystemExit("give one of --judge (the adapter), --hosted-judge (a paid model) and --judge-from (a finished loop)")
+    head = load_head(a.head) if a.head else None
     if head is not None and not a.dedup:
-        raise SystemExit("--head: every head of the paper was fitted with the duplicate rule; add --dedup")
+        raise SystemExit("--head: every head and fusion of the paper ran with the duplicate rule; add --dedup")
     if a.shuffle_passages is not None and a.dump_candidates:
         raise SystemExit("--dump-candidates keeps the file order (`fit --position passage` gives the order-free head)")
     cfg = LoopConfig(live=a.live_units, seed_nb=a.seed_neighbors, dedup=a.dedup)
@@ -242,6 +246,10 @@ def main(a: argparse.Namespace) -> None:
         return
     if a.judge_from:
         judge_for = replay_judge(a.judge_from)
+    elif a.hosted_judge:
+        from .hosted import HostedJudge
+
+        judge_for = HostedJudge(a.hosted_judge, pool, tok.decode, a.out, max_usd=a.max_usd).for_question
     else:
         from .judge import Judge
 

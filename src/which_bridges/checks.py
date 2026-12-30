@@ -1,6 +1,7 @@
-"""Three checks of the head on the training candidates and pools (CPU).
+"""Four checks of the head on the training candidates and pools (CPU).
 
   groups      each feature group left out or alone, one scaling only, and fewer training questions, refit;
+  models      other ways to combine the features: untrained rank fusions, boosted trees, a small neural network;
   layout      does the head read the pool's file order? The head fitted on it scored with the passages shuffled, refits on
               the shuffled order, with the order-free position features and with none;
   pool-order  how close a question's gold passages sit in a pool, and where the hops only the head's loop judged stood.
@@ -16,7 +17,7 @@ import numpy as np
 
 from .data import read_rows
 from .features import FEATURES, GROUPS, LAYOUTS, POSITION, design, position_features, shuffled_place
-from .head import folds, keep_features, load_dump, logistic, reach, seeds_from_loop, set_layout
+from .head import FusionHead, folds, fuse_ranks, keep_features, load_dump, logistic, reach, seeds_from_loop, set_layout
 from .measures import paired_ci, read_loop
 from .pool import Pool
 from .text import stamp
@@ -114,6 +115,60 @@ def main_groups(a: argparse.Namespace) -> None:
     write(a.out, f"# Feature groups and training size (position: {a.position})\n\n" + out.table())
 
 
+def main_models(a: argparse.Namespace) -> None:
+    """Settings fixed in advance, none tuned. The trees and the network are trained on every positive and a random 10% of the
+    other candidates; `head, 10% sample` is the logistic regression on that sample."""
+    import warnings
+
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.neural_network import MLPClassifier
+
+    warnings.filterwarnings("ignore", module="sklearn")
+    names, recs, _, fold = load(a, a.position)
+    ids, recs = sorted(fold), [r for r in recs if len(r["ev"])]
+    S = FusionHead.SIGNALS
+    phrases = (("ph2_q", "ph3_q"), ("ph2_seed", "ph3_seed"))
+    fusions = {"4 signals fused": (S["fusion:4"], False), "6 signals fused": (S["fusion:6"], True), "6 signals + phrases fused": (S["fusion:6"] + phrases, True),
+               "activation and BM25 fused": (S["fusion:words"], False), "+ distance and seed weight": (S["fusion:no_embedder"], True),
+               "+ phrases": (S["fusion:no_embedder"] + phrases, True)}
+    fusions = {arm: x for arm, x in fusions.items() if all(f in names for s in x[0] for f in s)}
+    out = Ranks(recs)
+    out.ranks["head"] = {}  # the table's first row
+    for r in recs:
+        rng = np.random.default_rng([ids.index(r["id"]), r["round"]])
+        r["s"], X = (r["y"] == 1) | (rng.random(len(r["y"])) < 0.1), r.pop("X")
+        for arm, (signals, ties) in fusions.items():
+            out.add(arm, r, fuse_ranks(X, names, signals, ties))
+    trees = {"boosted trees, small": dict(max_iter=200, max_leaf_nodes=7, min_samples_leaf=200, l2_regularization=10.0), "boosted trees, defaults": {}}
+    for k in range(5):
+        tr, te = [r for r in recs if fold[r["id"]] != k], [r for r in recs if fold[r["id"]] == k]
+        head = fit_scorer([r["D"] for r in tr], np.concatenate([r["y"] for r in tr]), a.C)
+        X, y = np.vstack([r["D"][r["s"]] for r in tr]), np.concatenate([r["y"][r["s"]] for r in tr])
+        # scikit-learn's C multiplies the summed loss: a tenth of the rows, ten times the C
+        models = {"head, 10% sample": fit_scorer([X.copy()], y, 10 * a.C)}
+        mean, sd = moments(X)
+        X = ((X - mean) / sd).astype(np.float32)
+        Z = lambda D, m=mean, s=sd: ((D.astype(np.float64) - m) / s).astype(np.float32)  # noqa: E731
+        for arm, kw in trees.items():
+            t = HistGradientBoostingClassifier(class_weight="balanced", random_state=0, early_stopping=False, **kw).fit(X, y)
+            models[arm] = lambda D, t=t: t.decision_function(Z(D))
+        pos, neg = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+        pick = np.concatenate([neg, np.random.default_rng(k).choice(pos, len(neg))])  # positives repeated to balance
+        nets = [MLPClassifier((32,), alpha=1e-2, max_iter=20, batch_size=1024, random_state=s).fit(X[pick], y[pick]) for s in range(3)]
+
+        def network(D: np.ndarray, nets=nets) -> np.ndarray:
+            p = np.clip([m.predict_proba(Z(D))[:, 1].astype(np.float64) for m in nets], 1e-12, 1 - 1e-12)
+            return (np.log(p) - np.log1p(-p)).mean(0)
+
+        models["neural network"] = network
+        for r in te:
+            out.add("head", r, head(r["D"]))
+            for arm, f in models.items():
+                out.add(arm, r, f(r["D"]))
+        stamp(f"fold {k + 1}/5")
+    write(a.out, f"# Other ways to combine the features (position: {a.position})\n\n" + out.table())
+
+
 def main_layout(a: argparse.Namespace) -> None:
     names, recs, passage, fold = load(a, "corpus")
     pos = np.array([names.index(f) for f in POSITION])
@@ -207,6 +262,11 @@ def add_groups_arguments(ap: argparse.ArgumentParser) -> None:
     add_head_arguments(ap)
     ap.add_argument("--position", choices=LAYOUTS, default="passage")
     ap.add_argument("--draws", type=int, default=10)
+
+
+def add_models_arguments(ap: argparse.ArgumentParser) -> None:
+    add_head_arguments(ap)
+    ap.add_argument("--position", choices=LAYOUTS, default="passage")
 
 
 def add_pool_order_arguments(ap: argparse.ArgumentParser) -> None:

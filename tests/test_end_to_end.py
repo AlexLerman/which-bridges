@@ -70,12 +70,15 @@ def test_every_command(built, models, capsys):
     for position in ("corpus", "passage"):
         main(["fit", "--dump", str(d / "cands"), "--pool", str(train / "pool.npz"), "--position", position, "--C", "0.01", "--out", str(d / f"{position}.npz")])
     main(["check-groups", "--dump", str(d / "cands"), "--pool", str(train / "pool.npz"), "--C", "0.01", "--draws", "1", "--position", "passage"])
+    main(["check-models", "--dump", str(d / "cands"), "--pool", str(train / "pool.npz"), "--C", "0.01", "--out", str(d / "models.md")])
+    assert all(f"| {arm} | " in (d / "models.md").read_text() for arm in ("head", "6 signals fused", "boosted trees, small", "neural network"))
     main(["check-layout", "--dump", str(d / "cands"), "--pool", str(train / "pool.npz"), "--C", "0.01"])
     # the test loops
     common = ["run", "--pool", str(test / "pool.npz"), "--questions", str(test / "gold.jsonl"), *models_, "--embeddings", str(d / "emb"), "--round0-top", "8"]
     main([*common, "--out", str(d / "sag2.jsonl")])
     main([*common, "--head", str(d / "passage.npz"), "--dedup", "--live-units", "--seed-neighbors", "1", "--out", str(d / "full.jsonl")])
     main([*common, "--head", str(d / "corpus.npz"), "--dedup", "--round0", "hybrid", "--out", str(d / "hybrid.jsonl")])
+    main([*common, "--head", "fusion:6", "--dedup", "--out", str(d / "fusion.jsonl")])
     # the loop itself, replayed without the model
     main(["run", "--pool", str(test / "pool.npz"), "--questions", str(test / "gold.jsonl"), "--model", base, "--judge-from", str(d / "sag2.jsonl"),
           "--round0-top", "8", "--out", str(d / "again.jsonl")])
@@ -94,12 +97,16 @@ def test_every_command(built, models, capsys):
     main(["budget", f"full={d}/saved/full.json.gz"])
     main(["check-order", "--head", str(d / "full.jsonl"), "--base", str(d / "sag2.jsonl"), "--shuffled-head", str(d / "full.jsonl"), "--shuffled-base",
           str(d / "sag2.jsonl"), "--pool", pool])
+    main(["share", "--base", str(d / "sag2.jsonl"), "--head", str(d / "full.jsonl"), "--fusion", str(d / "fusion.jsonl"), "--pool", pool])
     main(["check-pool-order", str(test), "--found", f"{test}:{d}/full.jsonl:{d}/sag2.jsonl"])
     # what is read, and the answers
     main(["select", "--loop", str(d / "full.jsonl"), "--pool", pool, "--rule", "k5", "--out", str(d / "k5.json")])
     main(["select", "--loop", str(d / "passages.jsonl"), "--pool", pool, "--unit-pool", str(test / "pool_passages.npz"), "--rule", "p5", "--out", str(d / "p5.json")])
     main(["select", "--loop", str(d / "full.jsonl"), "--pool", pool, "--rule", "bsel", "--budget-from", str(d / "p5.json"), "--out", str(d / "bsel.json")])
-    main(["rag", "--pool-dir", str(test), "--model", base, "--embedder", str(models["embedder"]), "--reranker", str(models["reranker"]), "--out", str(d / "rag.json")])
+    main(["rag", "--pool-dir", str(test), "--model", base, "--embedder", str(models["embedder"]), "--reranker", str(models["reranker"]), "--out", str(d / "rag.json"),
+          "--out-short", str(d / "rag4.json")])
+    long, short = (json.loads((d / f).read_text()) for f in ("rag.json", "rag4.json"))
+    assert set(long) == set(short) and all(1 <= len(short[q].splitlines()) <= 4 for q in short)
     read = ["read", "--pool-dir", str(test), "--model", base, "--max-tokens", "4"]
     main([*read, "--selection", str(d / "k5.json"), "--out", str(d / "k5.jsonl")])
     main([*read, "--excerpts", str(d / "rag.json"), "--out", str(d / "rag.jsonl")])

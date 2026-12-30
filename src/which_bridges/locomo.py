@@ -2,7 +2,8 @@
 
 A passage is one dated session, its events cut as everywhere else. `pools locomo` also writes event_turns.json: per event
 [conversation, [turns it holds]]. The measures count a question's evidence turns, in units: our events, or the RAG baseline's
-two-sentence chunks. LoCoMo is CC BY-NC 4.0: its file is downloaded, and none of its text is in this repository.
+two-sentence chunks. A second table scores the same rankings as published systems do, which search one conversation at a time.
+LoCoMo is CC BY-NC 4.0: its file is downloaded, and none of its text is in this repository.
 
   locomo-rag   the baseline's ranking of the pooled turns' chunks (GPU)
   locomo       the table and its paired intervals, from finished loops or from saved measures
@@ -10,6 +11,7 @@ two-sentence chunks. LoCoMo is CC BY-NC 4.0: its file is downloaded, and none of
 from __future__ import annotations
 
 import argparse
+from collections import Counter, defaultdict
 import gzip
 import hashlib
 import json
@@ -29,6 +31,7 @@ SHA256 = "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4"
 TYPES = {1: "multi-hop", 2: "temporal", 3: "open-domain", 4: "single-hop"}  # 5, adversarial, has no evidence
 KS = (5, 10, 16)
 BUDGET = 600
+TURN_K, SESSION_K, UNIT_K = (5, 10, 25, 50), (2, 5, 10), (10, 20)  # the published protocols
 
 
 # --- the benchmark file -------------------------------------------------------------------------------------------------
@@ -147,6 +150,7 @@ def add_rag_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--embedder", type=Path, required=True)
     ap.add_argument("--reranker", type=Path, required=True)
     ap.add_argument("--rerank-top", type=int, default=50)
+    ap.add_argument("--keep", type=int, default=200, help="chunks ranked: the reranked ones, then the fused ranking's next")
     ap.add_argument("--max-questions", type=int)
     ap.add_argument("--out", type=Path, required=True, help="{chunks: [conversation, turns, tokens], ranking: {id: chunks}} (.json)")
 
@@ -168,9 +172,10 @@ def main_rag(a: argparse.Namespace) -> None:
     qs, ranking, t0 = read_rows(a.pool_dir / "gold.jsonl")[: a.max_questions], {}, time.perf_counter()
     for n, q in enumerate(qs, 1):
         fused = fuse([bm25.scores(q["question"]), V @ embedder.embed([q["question"]], query=True)[0]])
-        head = np.argsort(-fused, kind="stable")[: a.rerank_top]
+        order = np.argsort(-fused, kind="stable")[: a.keep]
+        head, rest = order[: a.rerank_top], order[a.rerank_top:]
         sc = reranker.scores(q["question"], [texts[i] for i in head])
-        ranking[q["id"]] = [int(i) for i in head[np.argsort(-sc, kind="stable")]]
+        ranking[q["id"]] = [int(i) for i in (*head[np.argsort(-sc, kind="stable")], *rest)]
         if n % 50 == 0 or n == len(qs):
             el = (time.perf_counter() - t0) / 60
             stamp(f"{n}/{len(qs)} | {el:.1f} min elapsed, ~{el / n * (len(qs) - n):.0f} min left")
@@ -193,12 +198,40 @@ def own(units, conversation: int) -> list[list[str]]:
     return [t if ci == conversation else [] for ci, t in units]
 
 
-def loop_measures(row: dict, arm: str, gold: dict, pool: Pool, turns: dict) -> dict[str, float]:
+def session_of(turn: str) -> int:
+    return int(turn[1:].split(":")[0])
+
+
+def protocol_measures(units: list[tuple[list[str], list[int]]], want: set[str]) -> dict[str, float]:
+    """The published protocols, over the units (turns, sessions) of the question's own conversation, in rank order: the
+    share of the evidence turns among the first k distinct turns; of its sessions among the first k distinct sessions; and of
+    its sessions that the first k units fall in (`all` = every one)."""
+    distinct = lambda xs, k: set(list(dict.fromkeys(xs))[:k])  # noqa: E731
+    ws, turns, sessions = {session_of(t) for t in want}, [t for u, _ in units for t in u], [s for _, ss in units for s in ss]
+    m = {f"turns@{k}": len(want & distinct(turns, k)) / len(want) for k in TURN_K}
+    m |= {f"sessions@{k}": len(ws & distinct(sessions, k)) / len(ws) for k in SESSION_K}
+    for k in UNIT_K:
+        got = ws & {s for _, ss in units[:k] for s in ss}
+        m |= {f"units@{k}": len(got) / len(ws), f"units_all@{k}": float(got == ws)}
+    return m
+
+
+def passage_sessions(pool: Pool, turns: dict) -> dict[int, int]:
+    """Each passage's session, from its events' turns (a header event holds none)."""
+    votes: dict[int, Counter] = defaultdict(Counter)
+    for e, (_, ts) in turns.items():
+        votes[int(pool.passage[e])].update(session_of(t) for t in ts)
+    return {p: c.most_common(1)[0][0] for p, c in votes.items() if c}
+
+
+def loop_measures(row: dict, arm: str, gold: dict, pool: Pool, turns: dict, session: dict[int, int]) -> dict[str, float]:
     ci = int(row["id"][1:].split("q")[0])
     ranking, last, lg = arm_view(row["rounds"], arm)
     kept = cut_budget(last, lg, pool.length, BUDGET)
     view = lambda events: own([turns[int(e)] for e in events], ci)  # noqa: E731
-    return turn_measures(view(ranking), view(kept), sum(pool.length(e) for e in kept), set(gold["turns"]))
+    mine = [(turns[int(e)][1], [s for s in [session.get(int(pool.passage[e]))] if s is not None]) for e in ranking if turns[int(e)][0] == ci]
+    return {**turn_measures(view(ranking), view(kept), sum(pool.length(e) for e in kept), set(gold["turns"])),
+            **protocol_measures(mine, set(gold["turns"]))}
 
 
 def rag_measures(ranked: list[int], gold: dict, chunks: list) -> dict[str, float]:
@@ -209,7 +242,8 @@ def rag_measures(ranked: list[int], gold: dict, chunks: list) -> dict[str, float
         kept.append(c)
         t += chunks[c][2]
     view = lambda cs: own([chunks[c][:2] for c in cs], ci)  # noqa: E731
-    return turn_measures(view(ranked), view(kept), t, set(gold["turns"]))
+    mine = [(chunks[c][1], sorted({session_of(x) for x in chunks[c][1]})) for c in ranked if chunks[c][0] == ci]
+    return {**turn_measures(view(ranked), view(kept), t, set(gold["turns"])), **protocol_measures(mine, set(gold["turns"]))}
 
 
 NAMES = {"rag": "Hybrid RAG + reranker", "round0": "BM25 + judge (round 0)", "sag2": "SAG2's loop", "no_embedder": "+ head, no embedder, no fixes",
@@ -246,6 +280,14 @@ def tables(per: dict[str, dict], types: dict[str, str]) -> str:
     return "\n".join(out) + "\n"
 
 
+def protocol_table(per: dict[str, dict]) -> str:
+    cols = [k for k in next(iter(per.values()))["sag2"] if k.split("@")[0] in ("turns", "sessions", "units", "units_all")]
+    out = [f"Published protocols, the question's own conversation only ({len(per)} questions), %", "", "| system | " + " | ".join(cols) + " |",
+           "| --- |" + " --- |" * len(cols)]
+    return "\n".join(out + [f"| {text} | " + " | ".join(f"{100 * np.mean([m[n][c] for m in per.values()]):.1f}" for c in cols) + " |"
+                            for n, text in NAMES.items() if all(n in m for m in per.values())]) + "\n"
+
+
 def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--saved", type=Path, help="results/recall/locomo.json.gz; or, from finished runs:")
     ap.add_argument("--pool-dir", type=Path, help="pools/locomo")
@@ -258,7 +300,8 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
 def main(a: argparse.Namespace) -> None:
     if a.saved:
         d = json.loads(gzip.decompress(a.saved.read_bytes()))
-        print(tables({q: {n: dict(zip(d["measures"], v)) for n, v in m.items()} for q, m in d["questions"].items()}, d["types"]))
+        per = {q: {n: dict(zip(d["measures"], v)) for n, v in m.items()} for q, m in d["questions"].items()}
+        print(tables(per, d["types"]), protocol_table(per), sep="\n")
         return
     if not (a.pool_dir and a.sag2):
         raise SystemExit("give --saved, or --pool-dir and --sag2 (and the other runs)")
@@ -269,17 +312,17 @@ def main(a: argparse.Namespace) -> None:
     gold = {r["id"]: r for r in read_rows(a.pool_dir / "gold.jsonl")}
     loops = {n: read_loop(f) for n, f in (("sag2", a.sag2), ("no_embedder", a.no_embedder), ("full", a.full)) if f}
     rag = json.loads(a.rag.read_text()) if a.rag else None
-    per = {}
+    per, session = {}, passage_sessions(pool, turns)
     for q in loops["sag2"]:
         if all(q in rows for rows in loops.values()) and (rag is None or q in rag["ranking"]):
-            per[q] = {n: loop_measures(rows[q], "J2", gold[q], pool, turns) for n, rows in loops.items()}
-            per[q]["round0"] = loop_measures(loops["sag2"][q], "E0", gold[q], pool, turns)
+            per[q] = {n: loop_measures(rows[q], "J2", gold[q], pool, turns, session) for n, rows in loops.items()}
+            per[q]["round0"] = loop_measures(loops["sag2"][q], "E0", gold[q], pool, turns, session)
             if rag:
                 per[q]["rag"] = rag_measures(rag["ranking"][q], gold[q], rag["chunks"])
     if not per:
         raise SystemExit("no question in every run")
     types = {q: gold[q]["type"] for q in per}
-    print(tables(per, types))
+    print(tables(per, types), protocol_table(per), sep="\n")
     if a.save:
         names = list(per[next(iter(per))]["sag2"])
         d = {"note": "LoCoMo, evidence turns", "measures": names, "types": types,

@@ -22,6 +22,7 @@ def test_chunks_bm25_and_fusion():
     assert f[1] == pytest.approx(1 / 62 + 1 / 61) and np.argmax(f) == 1
     chunks = [Chunk("", p) for p in (0, 0, 0, 1, 1)]
     assert pick(chunks, [2, 4, 0], top=1) == [1, 2] and pick(chunks, [3], top=1) == [3, 4]
+    assert pick(chunks, [2, 4, 0], 2, 0) == [2, 4]
 
 
 def test_prompts_and_string_match(tokenizer):
