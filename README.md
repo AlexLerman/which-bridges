@@ -1,6 +1,6 @@
 # Which Bridges to Follow?
 
-Code and results for the paper *Which Bridges to Follow? Better Candidate Selection Fixes the Weak Step in Judged Multi-Hop Retrieval*
+Code and results for the paper [*Which Bridges to Follow? Better Candidate Selection Fixes the Weak Step in Judged Multi-Hop Retrieval*](https://doi.org/10.5281/zenodo.25817386)
 (Alex Lerman, 2026).
 
 A multi-hop question often needs evidence that the question does not name. [SAG2](https://arxiv.org/abs/2610.22588) finds that evidence in a
@@ -217,10 +217,12 @@ HEADS=heads/order_free SHUFFLE=0 RUNS=runs/order_free bash scripts/reproduce.sh 
 
 ```bibtex
 @misc{lerman2026bridges,
-  title  = {Which Bridges to Follow? Better Candidate Selection Fixes the Weak Step in Judged Multi-Hop Retrieval},
-  author = {Lerman, Alex},
-  year   = {2026},
-  url    = {https://github.com/AlexLerman/which-bridges}
+  title     = {Which Bridges to Follow? Better Candidate Selection Fixes the Weak Step in Judged Multi-Hop Retrieval},
+  author    = {Lerman, Alex},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.25817386},
+  url       = {https://doi.org/10.5281/zenodo.25817386}
 }
 ```
 

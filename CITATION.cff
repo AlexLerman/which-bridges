@@ -10,3 +10,17 @@ version: 1.0.0
 date-released: "2026-12-30"
 license: MIT
 repository-code: "https://github.com/AlexLerman/which-bridges"
+preferred-citation:
+  type: generic
+  title: "Which Bridges to Follow? Better Candidate Selection Fixes the Weak Step in Judged Multi-Hop Retrieval"
+  authors:
+    - family-names: Lerman
+      given-names: Alex
+      orcid: "https://orcid.org/0009-0009-7631-7710"
+  year: 2026
+  month: 12
+  publisher:
+    name: Zenodo
+  doi: 10.5281/zenodo.25817386
+  url: "https://doi.org/10.5281/zenodo.25817386"
+  notes: Preprint
