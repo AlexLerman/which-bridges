@@ -210,12 +210,12 @@ def test_the_chunked_recurrence_equals_the_loop_and_its_gradient(T):
         np.testing.assert_allclose(np.array(a), np.array(b), atol=2e-3 * float(mx.abs(b).max()))
 
 
-def test_training_leaves_the_loop_as_it_was():
+@pytest.mark.parametrize("before", [recurrence.LOOP, recurrence.chunked])  # as with Metal, and as without it
+def test_training_leaves_the_loop_as_it_was(monkeypatch, before):
     from mlx_lm.models import gated_delta
 
+    monkeypatch.setattr(gated_delta, "gated_delta_ops", before)
     dm = attach(make_model())
     with recurrence.differentiable(dm.layers()):
         assert gated_delta.gated_delta_ops is recurrence.chunked
-    assert gated_delta.gated_delta_ops is recurrence.LOOP and not any(
-        x.linear_attn.training for x in dm.layers() if x.is_linear
-    )
+    assert gated_delta.gated_delta_ops is before and not any(x.linear_attn.training for x in dm.layers() if x.is_linear)

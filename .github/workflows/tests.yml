@@ -4,13 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   tests:
-    runs-on: macos-15  # Apple silicon, as MLX needs; the tests use the CPU and tiny random models
+    runs-on: ubuntu-24.04  # MLX's CPU build: the tests need no GPU, and Linux machines are easier to get than Macs
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +20,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: constraints.txt
-      - run: pip install -e ".[test]" -c constraints.txt
+      - run: pip install -e ".[test]" "mlx[cpu]" -c constraints.txt
       - run: pip install ruff==0.17.8 && ruff check . && ruff format --check .
       - run: python -m pytest -q
       - run: bash scripts/saved_tables.sh
